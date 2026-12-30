@@ -1,7 +1,8 @@
-FROM node:lts
+# Pinned: "node:lts" moves on its own and stopped building when it changed Debian version.
+FROM node:24.24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202
 
-# We don't need the standalone Chromium
-ENV PUPPETEER_SKIP_CHROMIUM_DOWNLOAD=true
+# We use the Chromium package installed below, not a browser downloaded by npm
+ENV PUPPETEER_SKIP_DOWNLOAD=true
 ENV PUPPETEER_EXECUTABLE_PATH="/usr/bin/chromium"
 
 # Install necessary dependencies for Puppeteer and Chromium
@@ -26,14 +27,6 @@ RUN apt update && apt install -y --no-install-recommends \
   libglu1-mesa \
   chromium \
   && apt-get clean \
-  && rm -rf /var/lib/apt/lists/*
-
-# Install Google Chrome Stable and fonts
-RUN apt-get update && apt-get install curl gnupg -y \
-  && curl --location --silent https://dl-ssl.google.com/linux/linux_signing_key.pub | apt-key add - \
-  && sh -c 'echo "deb [arch=amd64] http://dl.google.com/linux/chrome/deb/ stable main" >> /etc/apt/sources.list.d/google.list' \
-  && apt-get update \
-  && apt-get install google-chrome-stable -y --no-install-recommends \
   && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /FUA_Generator

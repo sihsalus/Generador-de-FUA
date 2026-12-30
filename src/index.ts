@@ -188,9 +188,8 @@ app.get('/demopdf', async (req, res) => {
 
     // 2) Charger le HTML (équiv. à wkhtmltopdf qui lit une string)
     //    Si ton HTML référence des CSS/images relatives, passe un baseURL (file://… ou http://…)
-    await page.setContent(demoAnswer, {
-      waitUntil: "networkidle0",
-    });
+    await page.setContent(demoAnswer, { waitUntil: "load" });
+    await page.waitForNetworkIdle();
 
     // 4) Deux façons de fixer la taille 210×306 mm :
     //    A) (recommandée) Laisser le CSS décider: ajouter dans ton CSS:
