@@ -6,7 +6,7 @@ import FUAFormat from "../modelsTypeScript/FUAFormat";
 import puppeteer from "puppeteer";
 const archiver = require('archiver');
 import { PassThrough } from 'stream';
-import { importPayloadToMapping } from "./mappingUtils";
+import { visitMapping } from "./mappingUtils";
 import { createPackage, sumAux } from '../services/SETISIS_PackageGenerator';
 
 
@@ -32,33 +32,9 @@ export async function createDemoFormat(printMode : boolean, printReference?: boo
     const parsed = parse(jsoncContent);
     let auxFormat = await new FUAFormat(parsed);
 
-    /*
-    const mappingPath = path.resolve(process.cwd(), "./src/utils/FUA_Mapping_Examples/FUA_Mapping_1.0.js");
-    const module = await import(mappingPath);
-    const mappingObject = module.default;
-    */ 
-
-    const mappingPath = path.resolve(process.cwd(), "./src/utils/FUA_Mapping_Examples/FUA_Mapping_1.0.js");
-    delete require.cache[mappingPath];  // Clears cache for reloading
-    const mappingObject = require(mappingPath);
-    
-    /*
-    const mappingContent = fs.readFileSync(mappingPath, 'utf-8');
-    const mappingObject = eval(`(${mappingContent})`);
-    */
-    
     const visitPath = path.resolve(process.cwd(), "./src/utils/VisitExamples/Visit2.json");
-    const visitContent = fs.readFileSync(visitPath, 'utf-8');
-
-    const procMapping = importPayloadToMapping(visitContent,mappingObject);
-
-
-    let html : string = '';
-
-    //html
-  
-    //html = await FUARenderingUtils.renderFUAFormatFromSchema(parsed, printMode);
-    html  = await auxFormat.renderHtmlContent(false, mappingObject, printReference);
+    const mapping = visitMapping(JSON.parse(fs.readFileSync(visitPath, "utf8")));
+    const html = await auxFormat.renderHtmlContent(false, mapping, printReference);
     return html
   }catch(error: unknown){
     console.error('Error in Utils - createDemoFormat: ', error);

@@ -1,4 +1,36 @@
-module.exports = {
+const text = value => typeof value === "string" ? value.trim() : "";
+
+// OpenMRS sends identifierType.name + identifier. Older visits used display only.
+// Do not select arbitrarily when multiple active identifiers of the same type disagree.
+function patientIdentifier(identifiers, type) {
+    const distinct = new Set();
+    for (const item of Array.isArray(identifiers) ? identifiers : []) {
+        if (!item || item.voided) continue;
+        const label = text(item.identifierType?.name);
+        let value;
+        if (label) {
+            if (label !== type) continue;
+            value = text(item.identifier);
+        } else {
+            const [name, valueText, extra] = text(item.display).split("=");
+            if (text(name) !== type || extra !== undefined) continue;
+            value = text(valueText);
+        }
+        if (value) distinct.add(value);
+    }
+    if (distinct.size !== 1) return "";
+    const [identifier] = distinct;
+    return type === "DNI" && !/^\d{8}$/.test(identifier) ? "" : identifier;
+}
+
+const nameField = (codeName, key) => ({
+    codeName,
+    fieldType: "Box",
+    mappings: [{ target: "payload.patient.person.preferredName." + key, extraProcessing: text }]
+});
+
+// The renderer writes valueToPut. Each visit needs its own mapping, including concurrent previews.
+module.exports = () => ({
     pages: [
         {
             pageNumber: 1,
@@ -194,13 +226,7 @@ module.exports = {
                                     row: 2,
                                     valueType: "String",
                                     //value: ["startDatetime"],
-                                    extraProcessing: (value) => { 
-                                        const dni = value?.find(
-                                            identifier => identifier.display?.startsWith("DNI =")
-                                        );
-                                        if(dni !== undefined) return "DNI";
-                                        return "???"
-                                    }    
+                                    extraProcessing: value => patientIdentifier(value, "DNI") ? "DNI" : "???"
                                 },
                                 {
                                     // Nº DOCUMENTO DE IDENTIDAD
@@ -209,13 +235,7 @@ module.exports = {
                                     row: 2,
                                     valueType: "String",
                                     //value: ["startDatetime"],
-                                    extraProcessing: (value) => {
-                                        const dni = value?.find(
-                                            identifier => identifier.display?.startsWith("DNI =")
-                                        );
-                                        if(dni !== undefined) return dni.display.slice("DNI =".length).trim();
-                                        return "???"
-                                    }                             
+                                    extraProcessing: value => patientIdentifier(value, "DNI") || "???"
                                 }
                             ]
                         },
@@ -239,71 +259,20 @@ module.exports = {
                                     valueType: "String",
                                     //value: ["startDatetime"],
                                     extraProcessing: (value) => {
-                                        const dni = value?.find(
-                                            identifier => identifier.display?.startsWith("DNI =")
+                                        // Keep legacy coverage mapping separate from the patient's identity.
+                                        const dni = Array.isArray(value) && value.find(
+                                            identifier => !identifier?.voided && text(identifier?.display).startsWith("DNI =")
                                         );
-                                        if(dni !== undefined) return "7-"+dni.display.slice("DNI =".length).trim();
+                                        if (dni) return "7-" + text(dni.display).slice("DNI =".length).trim();
                                         return "???"
                                     }                             
                                 }
                             ]
                         },
-                        {
-                            // Paternal Lastname
-                            // TODO: use new visit json payload
-                            codeName: "Paternal Lastname",
-                            fieldType: "Box",
-                            mappings: [
-                                {
-                                    target: null,
-                                    column: 2,
-                                    row: 2,
-                                    value: "???"           
-                                }
-                            ]
-                        },
-                        {
-                            // Maternal Lastname
-                            // TODO: use new visit json payload
-                            codeName: "Maternal Lastname",
-                            fieldType: "Box",
-                            mappings: [
-                                {
-                                    target: null,
-                                    column: 2,
-                                    row: 2,
-                                    value: "???"           
-                                }
-                            ]
-                        },
-                        {
-                            // Firstname
-                            // TODO: use new visit json payload
-                            codeName: "Firstname",
-                            fieldType: "Box",
-                            mappings: [
-                                {
-                                    target: null,
-                                    column: 2,
-                                    row: 2,
-                                    value: "???"           
-                                }
-                            ]
-                        },
-                        {
-                            // Othernames
-                            // TODO: use new visit json payload
-                            codeName: "Other names",
-                            fieldType: "Box",
-                            mappings: [
-                                {
-                                    target: null,
-                                    column: 2,
-                                    row: 2,
-                                    value: "???"           
-                                }
-                            ]
-                        },
+                        nameField("Paternal Lastname", "familyName"),
+                        nameField("Maternal Lastname", "familyName2"),
+                        nameField("Firstname", "givenName"),
+                        nameField("Other names", "middleName"),
                         {
                             // Patient Gender
                             codeName: "Patient Gender",
@@ -345,13 +314,7 @@ module.exports = {
                                 {
                                     target: "payload.patient.identifiers",
                                     //value: "???",
-                                    extraProcessing: (value) => {
-                                        const ch = value?.find(
-                                            identifier => identifier.display?.startsWith("N° Historia Clínica = ")
-                                        );
-                                        if(ch !== undefined) return ch.display.slice("N° Historia Clínica = ".length).trim();
-                                        return "???"
-                                    }           
+                                    extraProcessing: value => patientIdentifier(value, "N° Historia Clínica") || "???"
                                 }
                             ]
                         },
@@ -400,5 +363,4 @@ module.exports = {
             ]
         }
     ]
-};
-
+});

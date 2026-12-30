@@ -10,14 +10,13 @@ const {PDFDocument} = require ('pdf-lib');
 import { computeHmacHex } from "../utils/utils";
 import { getBrowser } from "../utils/utils";
 import FUAFromVisitPDFService from "./FUAFromVisitPDFService";
-import * as path from 'path';
 
 import FUAFormat, { FUAFormatInterface } from "../modelsTypeScript/FUAFormat";
 import {FUAReference} from "../utils/queueImplementation";
 
 //Instance import 
 import fuaQueue from "../utils/queueImplementation";
-import { importPayloadToMapping } from "../utils/mappingUtils";
+import { visitMapping } from "../utils/mappingUtils";
 
 // Schemas
 const newFUAFromVisitSchema = z.object({
@@ -168,20 +167,9 @@ class FUAFromVisitService {
             let auxFUAFormat = await FUAFormatFromSchemaService.getByIdOrUUID(FUAFromVisit.FUAFormatFromSchemaId);
             let auxFormat = await new FUAFormat(auxFUAFormat);
 
-            // TODO: replace generic mapping
-            const mappingPath = path.resolve(process.cwd(), "./src/utils/FUA_Mapping_Examples/FUA_Mapping_1.0.js");
-            const module = await import(mappingPath);
-            const mappingObject = module.default;
+            const mapping = visitMapping({ payload: JSON.parse(FUAFromVisit.payload) });
+            html = await auxFormat.renderHtmlContent(false, mapping);
 
-            const visitContent = FUAFromVisit.payload;
-            const auxObject = {
-                payload: JSON.parse(visitContent)
-            };
-
-            const procMapping = importPayloadToMapping(JSON.stringify(auxObject),mappingObject);
-            
-            html  = await auxFormat.renderHtmlContent(false, mappingObject);
-        
             return html
         }catch(error: unknown){
             console.error('Error in Utils - createDemoFormat: ', error);
