@@ -23,6 +23,17 @@ function patientIdentifier(identifiers, type) {
     return type === "DNI" && !/^\d{8}$/.test(identifier) ? "" : identifier;
 }
 
+// The verified visit number may carry its three-digit regional prefix. Never infer a
+// region from the facility, a plan from the DNI, or coverage from current person data.
+function sisCoverage(visit) {
+    // Only the plan plus eight digits, with an optional region, fits this mapping.
+    const match = /^(?:(\d{3})-)?([A-Z0-9])-(\d{8})$/.exec(text(visit?.sisInsuranceNumber));
+    if (!match) return null;
+    const [, region, plan, number] = match;
+    if (plan === "2" && patientIdentifier(visit?.patient?.identifiers, "DNI") !== number) return null;
+    return { region: region || "", number: plan + "-" + number };
+}
+
 const nameField = (codeName, key) => ({
     codeName,
     fieldType: "Box",
@@ -220,13 +231,13 @@ module.exports = () => ({
                             fieldType: "Table",
                             mappings: [
                                 {
-                                    // TDI
+                                    // FUA section 1.3.a, code 2 identifies a DNI.
                                     target: "payload.patient.identifiers",
                                     column: 1,
                                     row: 2,
                                     valueType: "String",
                                     //value: ["startDatetime"],
-                                    extraProcessing: value => patientIdentifier(value, "DNI") ? "DNI" : "???"
+                                    extraProcessing: value => patientIdentifier(value, "DNI") ? "2" : ""
                                 },
                                 {
                                     // Nº DOCUMENTO DE IDENTIDAD
@@ -235,7 +246,7 @@ module.exports = () => ({
                                     row: 2,
                                     valueType: "String",
                                     //value: ["startDatetime"],
-                                    extraProcessing: value => patientIdentifier(value, "DNI") || "???"
+                                    extraProcessing: value => patientIdentifier(value, "DNI")
                                 }
                             ]
                         },
@@ -245,27 +256,18 @@ module.exports = () => ({
                             fieldType: "Table",
                             mappings: [
                                 {
-                                    // CODIGO SIS
-                                    target: null,
+                                    target: "payload",
                                     column: 1,
                                     row: 2,
-                                    value: "166"
+                                    valueType: "String",
+                                    extraProcessing: visit => sisCoverage(visit)?.region || ""
                                 },
                                 {
-                                    // NUMERO SIS
-                                    target: "payload.patient.identifiers",
+                                    target: "payload",
                                     column: 2,
                                     row: 2,
                                     valueType: "String",
-                                    //value: ["startDatetime"],
-                                    extraProcessing: (value) => {
-                                        // Keep legacy coverage mapping separate from the patient's identity.
-                                        const dni = Array.isArray(value) && value.find(
-                                            identifier => !identifier?.voided && text(identifier?.display).startsWith("DNI =")
-                                        );
-                                        if (dni) return "7-" + text(dni.display).slice("DNI =".length).trim();
-                                        return "???"
-                                    }                             
+                                    extraProcessing: visit => sisCoverage(visit)?.number || ""
                                 }
                             ]
                         },
