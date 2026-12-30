@@ -129,16 +129,13 @@ export function computeHmacHex(bytes: Uint8Array | Buffer, secretKey: string): s
   return crypto.createHmac('sha256', secretKey).update(Buffer.from(bytes)).digest('hex');
 }
 
+/** Opens a new browser. Whoever calls it must close it. */
 export async function getBrowser() {
-  let browserPromise = null;
-  if (!browserPromise) {
-    browserPromise = puppeteer.launch({
-      headless: true, 
-      defaultViewport: null,
-      args: ["--no-sandbox", "--font-render-hinting=none"],
-    });
-  }
-  return browserPromise;
+  return puppeteer.launch({
+    headless: true, 
+    defaultViewport: null,
+    args: ["--no-sandbox", "--font-render-hinting=none"],
+  });
 }
 
 // ZIP Creation from txt attentionfiles
