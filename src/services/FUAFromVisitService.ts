@@ -218,8 +218,11 @@ class FUAFromVisitService {
     };
 
     async generatePdf(answer : string){
+        // Each PDF opens its own browser. Closing only the page would leave the
+        // process running and its temporary profile (about 600 MB) on disk.
+        let browser: Awaited<ReturnType<typeof getBrowser>> | undefined;
         try {
-            const browser = await getBrowser();
+            browser = await getBrowser();
             const page = await browser.newPage();
         
             await page.emulateMediaType("print");
@@ -250,14 +253,14 @@ class FUAFromVisitService {
                     }
             );
         
-            await page.close(); 
-
             return pdfBytes;
         
         } catch (err: unknown){
             console.error('Error in FUA From Visit Service - generatePDF: ', err);
             (err as Error).message =  'Error in FUA From Visit Service - generatePDF: ' + (err as Error).message;
             throw err;
+        } finally {
+            await browser?.close();
         }
     };
 
