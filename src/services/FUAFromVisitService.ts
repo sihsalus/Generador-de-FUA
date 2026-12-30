@@ -224,9 +224,9 @@ class FUAFromVisitService {
         
             await page.emulateMediaType("print");
         
-            await page.setContent(answer, {
-                waitUntil: "networkidle0",
-            });
+            // setContent() no longer takes "networkidle0": wait for it separately.
+            await page.setContent(answer, { waitUntil: "load" });
+            await page.waitForNetworkIdle();
 
             const useCssPageSize = true;
             const pdfBytes = await page.pdf(
