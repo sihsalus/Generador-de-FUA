@@ -53,7 +53,6 @@ sequelize.authenticate()
   // Syncronize models
   console.log('\n Syncronizing models ... \n');
   sequelize.sync(DATABASE_SYNC_OPTIONS)
-  //sequelize.sync({ alter: true })
   .then( () : void => {
     console.log('\nEnded syncronizing models ...\n');
   } );  
