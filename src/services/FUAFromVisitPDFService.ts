@@ -1,4 +1,4 @@
-import { readStoredPdf } from './storedFuaPdf';
+import { protectStoredPdf, readStoredPdf } from './storedFuaPdf';
 import BaseEntity from "../modelsTypeScript/BaseEntity";
 
 import FUAFromVisitPDFImplementation from "../implementation/sequelize/FUAFromVisitPDFImplementation";
@@ -73,7 +73,7 @@ class FUAFromVisitPDFService {
            
         let newData = {
             name: data.name,
-            fileData: data.fileData,
+            fileData: protectStoredPdf(data.fileData),
             versionTag: data.versionTag ?? "1.0",
             versionCounter: data.versionCounter ?? 1,
             FUAFromVisitModelId: data.FUAFromVisitModelId,
