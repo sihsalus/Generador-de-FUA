@@ -54,6 +54,12 @@ class FUAFromVisitService {
             throw newError;
         }
 
+        // The stored PDF is verified with this same key. Check it before saving anything.
+        const secretKey = process.env.SECRET_KEY;
+        if (!secretKey) {
+            throw new Error('Error in FUA From Visit Service - create: Missing SECRET_KEY environment variable');
+        }
+
         // Check if FUAFormatFromSchema exists
         let auxFUAFormat = null;
         try {
@@ -129,7 +135,7 @@ class FUAFromVisitService {
             const aux = new FUAFormat(auxFUAFormat as FUAFormatInterface);
             const htmlPreview : string = await aux.renderHtmlContent(false);
             const auxPDF_Uint8Array = await this.generatePdf(htmlPreview); // Need the pdf byte stream
-            const auxPDF_Uint8ArraySigned = await this.pdfMetadataHashSignature(auxPDF_Uint8Array, "evan");
+            const auxPDF_Uint8ArraySigned = await this.pdfMetadataHashSignature(auxPDF_Uint8Array, secretKey);
             const auxPDFBuffer = Buffer.from(auxPDF_Uint8ArraySigned);
 
             console.log(returnedFUA.dataValues.id);
