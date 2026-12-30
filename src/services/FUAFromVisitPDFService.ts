@@ -1,3 +1,4 @@
+import { readStoredPdf } from './storedFuaPdf';
 import BaseEntity from "../modelsTypeScript/BaseEntity";
 
 import FUAFromVisitPDFImplementation from "../implementation/sequelize/FUAFromVisitPDFImplementation";
@@ -162,7 +163,7 @@ class FUAFromVisitPDFService {
         let pdfBytes = null;
         try{
             const FUAFromVisitPDF = await this.getByIdOrUUID(id);
-            pdfBytes = FUAFromVisitPDF.fileData;
+            pdfBytes = readStoredPdf(FUAFromVisitPDF.fileData);
         } catch (err: unknown){
             console.error('Error in FUA From Visit PDF Service - getPDF: ', err);
             (err as Error).message =  'Error in FUA From Visit PDF Service - getPDF: ' + (err as Error).message;
