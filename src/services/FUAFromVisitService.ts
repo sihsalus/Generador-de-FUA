@@ -21,7 +21,7 @@ import { visitMapping } from "../utils/mappingUtils";
 // Schemas
 const newFUAFromVisitSchema = z.object({
     // FUA Data, checksum not needed
-    payload: z.record(z.any()), 
+    payload: z.record(z.string(), z.any()),
     schemaType: z.string(),    
     // Audit Data
     outputType: z.string(),

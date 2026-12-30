@@ -3,7 +3,6 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { parse } from 'jsonc-parser';
 import FUAFormat from "../modelsTypeScript/FUAFormat";
-import puppeteer from "puppeteer";
 const archiver = require('archiver');
 import { PassThrough } from 'stream';
 import { visitMapping } from "./mappingUtils";
@@ -107,6 +106,7 @@ export function computeHmacHex(bytes: Uint8Array | Buffer, secretKey: string): s
 
 /** Opens a new browser. Whoever calls it must close it. */
 export async function getBrowser() {
+  const { default: puppeteer } = await import("puppeteer");
   return puppeteer.launch({
     headless: true, 
     defaultViewport: null,
