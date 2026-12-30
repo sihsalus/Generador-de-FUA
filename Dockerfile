@@ -37,8 +37,10 @@ RUN apt-get update && apt-get install curl gnupg -y \
   && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /FUA_Generator
-COPY package.json /FUA_Generator
-RUN npm install
+# Install exactly the reviewed versions; "npm install" without the lockfile
+# would bring whatever was published that day.
+COPY package.json package-lock.json /FUA_Generator/
+RUN npm ci
 COPY . /FUA_Generator
 EXPOSE 3000
 CMD ["npm", "start"]
