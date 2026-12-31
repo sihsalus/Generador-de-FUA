@@ -40,6 +40,35 @@ const nameField = (codeName, key) => ({
     mappings: [{ target: "payload.patient.person.preferredName." + key, extraProcessing: text }]
 });
 
+// Older visits retain the name in use at the time, sometimes with a specialty suffix.
+function careType(visitType) {
+    const name = text(visitType?.name).split(/\s+-\s+/, 1)[0].toLowerCase();
+    switch (name) {
+        case "consulta ambulatoria":
+        case "atención ambulatoria":
+            return "outpatient";
+        case "consulta por referencia":
+        case "referencia":
+            return "referral";
+        case "emergencia":
+            return "emergency";
+        case "atención extramural":
+            return "extramural";
+        default:
+            return null;
+    }
+}
+
+// The two templates use one row per choice and the second column for its mark.
+/** @param {string[][]} choices Visit types in the order of the printed rows. */
+const careMarks = choices => choices.map((types, index) => ({
+    target: "payload.visitType",
+    column: 2,
+    row: index + 1,
+    valueType: "String",
+    extraProcessing: value => types.includes(careType(value)) ? "X" : ""
+}));
+
 // The renderer writes valueToPut. Each visit needs its own mapping, including concurrent previews.
 module.exports = () => ({
     pages: [
@@ -157,68 +186,15 @@ module.exports = () => ({
                             ]
                         },
                         {
-                            // TODO: cambiar con la locacion dinamica de location type
-                            // Visit Location Type
                             codeName: "Visit Location Type",
                             fieldType: "Table",
-                            mappings: [
-                                {
-                                    // INTRAMURAL
-                                    target: null,
-                                    column: 2,
-                                    row: 1,
-                                    valueType: "String",
-                                    value: "X"
-                                },
-                                {
-                                    // INTRAMURAL
-                                    target: null,
-                                    column: 2,
-                                    row: 2,
-                                    valueType: "String",
-                                    value: ""
-                                }
-                            ]
+                            mappings: careMarks([["outpatient", "referral", "emergency"], ["extramural"]])
                         },
                         {
-                            // TODO: cambiar con la locacion dinamica de visit type
-                            // Visit Type
                             codeName: "Visit Type",
                             fieldType: "Table",
-                            mappings: [
-                                {
-                                    // AMBULATORIA
-                                    target: "payload.visitType",
-                                    //value: ["startDatetime"],
-                                    column: 2,
-                                    row: 1,
-                                    valueType: "String",
-                                    //value: "X",
-                                    extraProcessing: (value) => ( value?.name?.startsWith("Atención Ambulatoria") ? "X" : "" )
-                                },
-                                {
-                                    // TODO: Agregar visita por referencia
-                                    // REFERENCIA
-                                    target: "payload.visitType",
-                                    //value: ["startDatetime"],
-                                    column: 2,
-                                    row: 1,
-                                    valueType: "String",
-                                    //value: "X",
-                                    extraProcessing: (value) => ( value?.name?.startsWith("Referencia") ? "X" : "" )
-                                },
-                                {
-                                    // EMERGENCIA
-                                    target: "payload.visitType",
-                                    //value: ["startDatetime"],
-                                    column: 2,
-                                    row: 1,
-                                    valueType: "String",
-                                    //value: "X",
-                                    extraProcessing: (value) => ( value?.name?.startsWith("Emergencia") ? "X" : "" )
-                                }
-                            ]
-                        }                                
+                            mappings: careMarks([["outpatient"], ["referral"], ["emergency"]])
+                        }
                     ]
                 },
                 {
