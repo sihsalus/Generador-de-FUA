@@ -113,6 +113,123 @@ function triageWeight(encounters) {
     return Number.isInteger(kg) ? kg.toFixed(1) : String(kg);
 }
 
+// The timestamp of a visit is an instant. Civil dates (such as a birthdate)
+// use the recorded calendar day, never the timezone of the printing machine.
+const lima = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "America/Lima", day: "2-digit", month: "2-digit", year: "numeric",
+    hour: "2-digit", minute: "2-digit", hourCycle: "h23"
+});
+
+function recordedDate(value) {
+    const match = /^(\d{4})-(\d{2})-(\d{2})(?:T([01]\d|2[0-3]):([0-5]\d)(?::[0-5]\d(?:\.\d{1,9})?)?(Z|[+-](?:0\d|1[0-4]):?[0-5]\d))?$/.exec(text(value));
+    if (!match) return null;
+    const [, year, month, day, hour] = match;
+    const date = new Date(Date.UTC(Number(year), Number(month) - 1, Number(day)));
+    if (date.getUTCFullYear() !== Number(year) || date.getUTCMonth() + 1 !== Number(month)
+        || date.getUTCDate() !== Number(day)) return null;
+    return { year, month, day, hour };
+}
+
+function attentionDate(visit) {
+    // Admission is not discharge. Leave unclassified and inpatient dates for manual review.
+    if (!careType(visit?.visitType)) return null;
+    const value = text(visit?.startDatetime);
+    const calendar = recordedDate(value);
+    if (!calendar || !calendar.hour) return calendar;
+    const instant = new Date(value);
+    if (!Number.isFinite(instant.getTime())) return null;
+    return Object.fromEntries(lima.formatToParts(instant).map(part => [part.type, part.value]));
+}
+
+function birthdate(visit) {
+    const person = visit?.patient?.person;
+    return person?.birthdateEstimated === false ? recordedDate(person.birthdate) : null;
+}
+
+const calendarField = (codeName, read, row, startColumn) => ({
+    codeName, fieldType: "Table",
+    mappings: ["day", "month", "year"].map((key, i) => ({
+        row, column: startColumn + i, target: "payload", replaceText: true,
+        extraProcessing: visit => read(visit)?.[key] || ""
+    }))
+});
+
+// The older template places these fields under IPRESS. The installed form
+// uses Visit Data. Build fresh cells each time because the renderer mutates them.
+function attentionFields() {
+    return [
+        calendarField("Visit Date", attentionDate, 2, 1),
+        {
+            codeName: "Visit Time", fieldType: "Box",
+            mappings: [{
+                target: "payload",
+                extraProcessing: visit => {
+                    const parts = attentionDate(visit);
+                    return parts?.hour && parts?.minute ? parts.hour + ":" + parts.minute : "";
+                }
+            }]
+        }
+    ];
+}
+
+// Structured fields from one ambulatory note. Do not use free text, another
+// encounter's type, or an unlinked certainty to fill a diagnosis on the paper.
+function outpatientNote(visit) {
+    if (visit?.visitType?.uuid !== "b1f0e8a1-9c5d-4f0e-8892-81f3140fbc09" || !Array.isArray(visit.encounters)) return null;
+    const notes = visit.encounters.filter(item => !item?.voided &&
+        item?.encounterType?.uuid === "d7151f82-c1f3-4152-a605-2f9ea7414a79");
+    return notes.length === 1 ? notes[0] : null;
+}
+
+function serviceCode(visit) {
+    const value = text(outpatientNote(visit)?.serviceCode);
+    return /^[0-9]{3}$/.test(value) ? value : "";
+}
+
+function outpatientDiagnoses(visit) {
+    const rows = outpatientNote(visit)?.diagnoses;
+    if (!Array.isArray(rows) || rows.length > 5) return [];
+    const codes = new Set();
+    for (const row of rows) {
+        const code = text(row?.code);
+        if (row?.voided || !/^[A-Z][0-9]{2}[A-Z0-9]{1,3}$/.test(code)
+            || !text(row?.description) || codes.has(code)) return [];
+        codes.add(code);
+    }
+    return rows;
+}
+
+// Both the stored form and the bundled 1.0 have five lines, with separate
+// admission (P/D/R) and discharge (D/R) cells. The note has no discharge data.
+function diagnosisCells() {
+    const header = ["P", "D", "R", "CIE-10 INGRESO", "D", "R", "CIE-10 EGRESO"];
+    const headings = header.map((value, i) => ({ target: null, value, row: 1, column: i + 3, replaceText: true }));
+    const data = Array.from({ length: 5 }, (_, index) => {
+        const fields = [
+            item => text(item?.description),
+            ...["P", "D", "R"].map(type => item => item?.type === type ? "X" : ""),
+            item => text(item?.code)
+        ];
+        return fields.map((select, i) => ({
+            row: index + 2, column: i + 2, replaceText: true, wrapText: i === 0, target: "payload",
+            extraProcessing: visit => select(outpatientDiagnoses(visit)[index])
+        }));
+    });
+    return [...headings, ...data.flat()];
+}
+
+// The six-column historical template has one DX INGRESO cell for the
+// letter instead of three separate cells. Only a new rendering uses this map.
+function olderDiagnosisCells() {
+    return Array.from({ length: 5 }, (_, index) => ["description", "type", "code"].map((key, i) => ({
+        row: index + 2, column: i + 2, replaceText: true, wrapText: i === 0, target: "payload",
+        extraProcessing: visit => {
+            const field = text(outpatientDiagnoses(visit)[index]?.[key]);
+            return key === "type" && !["P", "D", "R"].includes(field) ? "" : field;
+        }
+    }))).flat();
+}
+
 // The physical form supplies the three-part identifier. Do not print sample
 // numbers embedded in a previously installed schema over either side of the paper.
 const paperNumber = (codeName, row) => ({
@@ -134,54 +251,7 @@ module.exports = () => ({
                     // Fields Mapping
                     fields: [
                         paperNumber("FUA Information", 2),
-                        {
-                            // Visit Date
-                            codeName: "Visit Date",
-                            fieldType: "Table",
-                            mappings: [
-                                {
-                                    // DIA
-                                    target: "payload.startDatetime",
-                                    column: 1,
-                                    row: 2,
-                                    valueType: "String",
-                                    value: ["startDatetime"],
-                                    extraProcessing: (value) => ( text(value).substring(8, 10) || '' )
-                                },
-                                {
-                                    // MES
-                                    target: "payload.startDatetime",
-                                    column: 2,
-                                    row: 2,
-                                    valueType: "String",
-                                    value: ["startDatetime"],
-                                    extraProcessing: (value) => ( text(value).substring(5, 7) || '' )
-                                },
-                                {
-                                    target: "payload.startDatetime",
-                                    // AÑO
-                                    column: 3,
-                                    row: 2,
-                                    valueType: "String",
-                                    value: ["startDatetime"],
-                                    extraProcessing: (value) => ( text(value).substring(0, 4) || '' )
-                                },
-                            ]
-                        },
-                        {
-                            // Visit Time
-                            codeName: "Visit Time",
-                            fieldType: "Box",
-                            mappings: [
-                                {
-                                    // Hora
-                                    target: "payload.startDatetime",
-                                    valueType: "String",
-                                    value: ["startDatetime"],
-                                    extraProcessing: (value) => (text(value).substring(11, 16) || '')
-                                }
-                            ]
-                        },
+                        ...attentionFields(),
                         // The same pair of cells has different identifiers in the two templates.
                         facilityTable("IPRESS provider"),
                         facilityTable("TEMO FIELD FOR TAKING MEASURES"),
@@ -201,6 +271,7 @@ module.exports = () => ({
                     codeName: "Patient Data",
                     // Fields Mapping
                     fields: [
+                        calendarField("BIRTHDATE", birthdate, 1, 2),
                         {
                             // Patient Identifiers
                             codeName: "Patient Identifiers",
@@ -294,6 +365,26 @@ module.exports = () => ({
                             ]
                         },
                     ]
+                },
+                {
+                    codeName: "Visit Data",
+                    fields: [...attentionFields(), {
+                        codeName: "ATTENTION CODE",
+                        fieldType: "Box",
+                        mappings: [{ target: "payload", extraProcessing: serviceCode }]
+                    }]
+                },
+                {
+                    codeName: "Diagnostics data",
+                    fields: [{
+                        codeName: "Diagnostics Table",
+                        fieldType: "Table",
+                        mappings: diagnosisCells()
+                    }, {
+                        codeName: "Basic Triage",
+                        fieldType: "Table",
+                        mappings: olderDiagnosisCells()
+                    }]
                 },
                 {
                     codeName: "Triages Data",

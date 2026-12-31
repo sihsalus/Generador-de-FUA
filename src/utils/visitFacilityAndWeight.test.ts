@@ -6,6 +6,8 @@ import { visitMapping } from './mappingUtils';
 
 function cells(payload: unknown, table: string) {
     for (const section of visitMapping({ payload }).pages[0].sections) {
+        // A historical diagnosis table also has the code 'Basic Triage'.
+        if (section.codeName !== (table === 'Basic Triage' ? 'Triages Data' : 'IPRESS Data')) continue;
         const field = section.fields.find(item => item.codeName === table);
         if (field?.mappings) return field.mappings.map(cell => 'valueToPut' in cell ? cell.valueToPut : null);
     }
