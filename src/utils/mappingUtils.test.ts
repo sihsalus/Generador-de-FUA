@@ -54,12 +54,12 @@ describe('FUA patient identity', () => {
         const next = visit([null, history], { givenName: 'Prueba Segunda' });
         const missing = visit(null);
         expect(values(first, 'Firstname')).toEqual(['Prueba Primera']);
-        expect(values(first, 'CLINIC HISTORY NUMBER')).toEqual(['???']);
+        expect(values(first, 'CLINIC HISTORY NUMBER')).toEqual(['']);
         expect(values(next, 'Firstname')).toEqual(['Prueba Segunda']);
         expect(values(next, 'Other names')).toEqual(['']);
         expect(values(next, 'Patient Identifiers')).toEqual(['', '']);
         expect(values(missing, 'Firstname')).toEqual(['']);
-        expect(values(missing, 'CLINIC HISTORY NUMBER')).toEqual(['???']);
+        expect(values(missing, 'CLINIC HISTORY NUMBER')).toEqual(['']);
     });
 
     test('renders the actual template with literal text, preserving accents and punctuation', async () => {

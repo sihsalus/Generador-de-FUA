@@ -76,7 +76,7 @@
                   "text": "LOTE"
                 },
                 {
-                  "text": "NÙMERO DE FORMATO"
+                  "text": "NÚMERO DE FORMATO"
                 }
               ]
             },
@@ -87,13 +87,13 @@
               "isHeader": false,
               "cells": [ 
                 {
-                  "text": "00000066"
+                  "text": ""
                 },
                 {
-                  "text": "26"
+                  "text": ""
                 },
                 {
-                  "text": "XXXXXXXX"
+                  "text": ""
                 }
               ]
             }
@@ -108,7 +108,7 @@
               "top": 13.0,
               "left": 0.0,
               "showLabel": true,
-              "label": "DE LA INSTITUCION PRESTRADORA DE SERVICIOS SALUD",
+              "label": "DE LA INSTITUCIÓN PRESTADORA DE SERVICIOS DE SALUD",
               "labelOrientation": "Horizontal",
               "labelPosition": "Top",
               "labelHeight": 4.0,
@@ -135,8 +135,8 @@
                   "height": 7.0,
                   "isHeader": false,
                   "cells": [
-                    { "text": "00000066" },
-                    { "text": "SANTA CLOTILDE" }
+                    { "text": "" },
+                    { "text": "" }
                   ]
                 }
               ]

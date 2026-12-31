@@ -1,4 +1,4 @@
-import { readStoredPdf } from './storedFuaPdf';
+import { isLegacyOutput, readStoredPdf, signedCopyTag, signedOutput } from './storedFuaPdf';
 import BaseEntity from "../modelsTypeScript/BaseEntity";
 
 import FUAFromVisitPDFImplementation from "../implementation/sequelize/FUAFromVisitPDFImplementation";
@@ -159,17 +159,31 @@ class FUAFromVisitPDFService {
 
     
 
-    async getPDF(id: string){
-        let pdfBytes = null;
-        try{
-            const FUAFromVisitPDF = await this.getByIdOrUUID(id);
-            pdfBytes = readStoredPdf(FUAFromVisitPDF.fileData);
-        } catch (err: unknown){
-            console.error('Error in FUA From Visit PDF Service - getPDF: ', err);
-            (err as Error).message =  'Error in FUA From Visit PDF Service - getPDF: ' + (err as Error).message;
-            throw err;
+    async getSignedCopy(visit: { id: number; output: Buffer }, expectedId?: number): Promise<Buffer> {
+        const copy = await FUAFromVisitPDFImplementation.getOriginalForVisit(visit.id);
+        if (copy.versionTag !== signedCopyTag || (expectedId !== undefined && copy.id !== expectedId)) {
+            throw new Error('Mismatched FUA PDF reference');
         }
-        return pdfBytes;
+        const bytes = readStoredPdf(copy.fileData, true);
+        const key = process.env.SECRET_KEY;
+        if (!key || !signedOutput(bytes).equals(visit.output)
+            || !await FUAFromVisitService.hashSignatureVerification(bytes, key)) {
+            throw new Error('Cannot verify the archived FUA PDF');
+        }
+        return bytes;
+    }
+
+    async getPDF(id: string) {
+        const copy = await this.getByIdOrUUID(id);
+        if (!copy) throw new Error('FUA PDF not found');
+        const visit = await FUAFromVisitService.getByIdOrUUID(String(copy.FUAFromVisitModelId));
+        if (!visit) throw new Error('FUA visit not found');
+        if (copy.versionTag !== signedCopyTag) {
+            // Never treat a damaged tag as permission to bypass a new visit's original.
+            if (!isLegacyOutput(visit.output)) throw new Error('Mismatched FUA PDF reference');
+            return readStoredPdf(copy.fileData);
+        }
+        return this.getSignedCopy(visit, copy.id);
     }
 }
 
