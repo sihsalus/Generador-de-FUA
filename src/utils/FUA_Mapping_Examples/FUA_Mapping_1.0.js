@@ -36,7 +36,6 @@ function sisCoverage(visit) {
 
 const nameField = (codeName, key) => ({
     codeName,
-    identity: true,
     fieldType: "Box",
     mappings: [{ target: "payload.patient.person.preferredName." + key, extraProcessing: text }]
 });
@@ -70,8 +69,61 @@ const careMarks = choices => choices.map((types, index) => ({
     extraProcessing: value => types.includes(careType(value)) ? "X" : ""
 }));
 
+// Location code and name must describe the same facility in this visit.
+function ipress(visit) {
+    const code = text(visit?.location?.ipress?.code);
+    const name = text(visit?.location?.ipress?.name);
+    if (!/^[0-9]{8}$/.test(code) || code === "00000000" || !name) return null;
+    return { code, name };
+}
+
+const facilityCell = (column, key) => ({
+    target: "payload",
+    row: 2,
+    column,
+    replaceText: true,
+    extraProcessing: visit => ipress(visit)?.[key] || ""
+});
+
+const facilityTable = codeName => ({
+    codeName,
+    fieldType: "Table",
+    mappings: [facilityCell(1, "code"), facilityCell(2, "name")]
+});
+
+// OpenMRS serializes Obs values as text. Never coerce unrelated observations,
+// voided entries, missing values or conflicting weights into a weight.
+function triageWeight(encounters) {
+    const values = new Set();
+    for (const encounter of Array.isArray(encounters) ? encounters : []) {
+        if (!encounter || encounter.voided) continue;
+        const type = encounter.encounterType;
+        const id = text(type?.uuid);
+        if (id ? id !== "67a71486-1a54-468f-ac3e-7091a9a79584" : text(type?.name) !== "Triaje") continue;
+        for (const obs of Array.isArray(encounter.obs) ? encounter.obs : []) {
+            if (obs?.voided || obs?.concept?.uuid !== "5089AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA") continue;
+            const raw = typeof obs.value === "number" ? String(obs.value) : text(obs.value);
+            if (!/^[0-9]+(?:[.,][0-9]+)?$/.test(raw)) continue;
+            const weight = Number(raw.replace(",", "."));
+            if (Number.isFinite(weight) && weight > 0) values.add(weight);
+        }
+    }
+    if (values.size !== 1) return "";
+    const [kg] = values;
+    return Number.isInteger(kg) ? kg.toFixed(1) : String(kg);
+}
+
+// The physical form supplies the three-part identifier. Do not print sample
+// numbers embedded in a previously installed schema over either side of the paper.
+const paperNumber = (codeName, row) => ({
+    codeName,
+    fieldType: "Table",
+    mappings: [1, 2, 3].map(column => ({ target: null, replaceText: true, column, row, value: "" }))
+});
+
 // The renderer writes valueToPut. Each visit needs its own mapping, including concurrent previews.
-const createMapping = missingIdentity => ({
+module.exports = () => ({
+    duplex: true,
     pages: [
         {
             pageNumber: 1,
@@ -80,7 +132,8 @@ const createMapping = missingIdentity => ({
                 {
                     codeName: "IPRESS Data",
                     // Fields Mapping
-                    fields: [                
+                    fields: [
+                        paperNumber("FUA Information", 2),
                         {
                             // Visit Date
                             codeName: "Visit Date",
@@ -93,7 +146,7 @@ const createMapping = missingIdentity => ({
                                     row: 2,
                                     valueType: "String",
                                     value: ["startDatetime"],
-                                    extraProcessing: (value) => ( value?.substring(8, 10) || '' )                             
+                                    extraProcessing: (value) => ( text(value).substring(8, 10) || '' )
                                 },
                                 {
                                     // MES
@@ -102,7 +155,7 @@ const createMapping = missingIdentity => ({
                                     row: 2,
                                     valueType: "String",
                                     value: ["startDatetime"],
-                                    extraProcessing: (value) => ( value?.substring(5, 7) || '' )                             
+                                    extraProcessing: (value) => ( text(value).substring(5, 7) || '' )
                                 },
                                 {
                                     target: "payload.startDatetime",
@@ -111,7 +164,7 @@ const createMapping = missingIdentity => ({
                                     row: 2,
                                     valueType: "String",
                                     value: ["startDatetime"],
-                                    extraProcessing: (value) => ( value?.substring(0, 4) || '' )                             
+                                    extraProcessing: (value) => ( text(value).substring(0, 4) || '' )
                                 },
                             ]
                         },
@@ -125,67 +178,13 @@ const createMapping = missingIdentity => ({
                                     target: "payload.startDatetime",
                                     valueType: "String",
                                     value: ["startDatetime"],
-                                    extraProcessing: (value) => (value?.substring(11, 16) || '')
+                                    extraProcessing: (value) => (text(value).substring(11, 16) || '')
                                 }
                             ]
                         },
-                        {
-                            // IPRESS Info
-                            codeName: "IPRESS provider",
-                            fieldType: "Table",
-                            mappings: [
-                                {
-                                    // RENAES CODE
-                                    target: null,
-                                    column: 1,
-                                    row: 2,
-                                    valueType: "String",
-                                    value: "00000066"       
-                                },
-                                {
-                                    // MES
-                                    target: null,
-                                    column: 2,
-                                    row: 2,
-                                    valueType: "String",
-                                    value: "HOSPITAL II-1 SANTA CLOTILDE",
-                                    extraProcessing: (value) => ( value?.substring(5, 7) || '' )                             
-                                }
-                            ]
-                        },
-                        {
-                            // Provider Type
-                            codeName: "Provider Type",
-                            fieldType: "Field",
-                            fields: [
-                                {
-                                    // Provider Type
-                                    codeName: "Provider Type",
-                                    fieldType: "Table",
-                                    mappings: [
-                                        {
-                                            target: null,
-                                            column: 2,
-                                            row: 1,
-                                            valueType: "String",
-                                            value: "X"
-                                        }
-                                    ]             
-                                },
-                                {
-                                    // CODIGO DE LA OFERTA FLEXIBLE
-                                    codeName: "Oferta Flexible Code",
-                                    fieldType: "Box",
-                                    mappings: [
-                                        {
-                                            target: null,
-                                            valueType: "String",
-                                            value: "###"
-                                        }
-                                    ]             
-                                }
-                            ]
-                        },
+                        // The same pair of cells has different identifiers in the two templates.
+                        facilityTable("IPRESS provider"),
+                        facilityTable("TEMO FIELD FOR TAKING MEASURES"),
                         {
                             codeName: "Visit Location Type",
                             fieldType: "Table",
@@ -205,7 +204,6 @@ const createMapping = missingIdentity => ({
                         {
                             // Patient Identifiers
                             codeName: "Patient Identifiers",
-                            identity: true,
                             fieldType: "Table",
                             mappings: [
                                 {
@@ -263,7 +261,6 @@ const createMapping = missingIdentity => ({
                                     target: "payload.patient.person.gender",
                                     column: 2,
                                     row: 1,
-                                    //value: "???",
                                     extraProcessing: (value) => {
                                         if(value === "M") 
                                             return "X";
@@ -276,7 +273,6 @@ const createMapping = missingIdentity => ({
                                     target: "payload.patient.person.gender",
                                     column: 2,
                                     row: 2,
-                                    //value: "???",
                                     extraProcessing: (value) => {
                                         if(value === "F") 
                                             return "X";
@@ -289,13 +285,11 @@ const createMapping = missingIdentity => ({
                         {
                             // Nro de Historia CLinica
                             codeName: "CLINIC HISTORY NUMBER",
-                            identity: true,
                             fieldType: "Box",
                             mappings: [
                                 {
                                     target: "payload.patient.identifiers",
-                                    //value: "???",
-                                    extraProcessing: value => patientIdentifier(value, "N° Historia Clínica") || missingIdentity
+                                    extraProcessing: value => patientIdentifier(value, "N° Historia Clínica")
                                 }
                             ]
                         },
@@ -315,26 +309,7 @@ const createMapping = missingIdentity => ({
                                     column: 2,
                                     row: 1,
                                     valueType: "String",
-                                    extraProcessing: (value) => {
-                                        if (!Array.isArray(value)) return "";
-
-                                        const triage = value.find(
-                                            (item) => item?.encounterType?.name === "Triaje"
-                                        );
-
-                                        if (!triage) return "";
-  
-                                        const obsToFind = triage.obs.find(
-                                            (o) => o?.concept?.uuid === "5089AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
-                                        );
-
-                                        if (!obsToFind || obsToFind.value === undefined || obsToFind.value === null) return "";
-                                        
-                                        if (isNaN(obsToFind.value)) 
-                                            return "";
-                                        else
-                                            return obsToFind.value.toFixed(1);
-                                    }
+                                    extraProcessing: triageWeight
                                 }
                             ]
                         }
@@ -342,20 +317,13 @@ const createMapping = missingIdentity => ({
 
                 }
             ]
+        },
+        {
+            pageNumber: 2,
+            sections: [{
+                codeName: "Medications",
+                fields: [paperNumber("attention format", 1)]
+            }]
         }
     ]
 });
-
-module.exports = ({ identityOnly = false } = {}) => {
-    const mapping = createMapping(identityOnly ? "" : "???");
-    if (identityOnly) {
-        // The archive previously contained only the template. Exclude all other
-        // preview defaults, including the legacy coverage and provider fields.
-        for (const page of mapping.pages) {
-            for (const section of page.sections) {
-                section.fields = section.fields.filter(field => field.identity);
-            }
-        }
-    }
-    return mapping;
-};

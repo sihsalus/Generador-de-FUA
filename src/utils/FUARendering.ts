@@ -46,12 +46,18 @@ class FUARenderingUtils {
         if( FUAFormat.pages.length === 0 ){
             formatContent = `<p> No pages detected. </p>`;
         }else{   
+            // The back may have a shorter layout than the front. Preserve all
+            // positions, but request one physical paper size for the two sides.
+            const pages = FUAFormat.pages;
+            const paperHeight = mapping?.duplex && pages.length === 2 && pages[0].width === pages[1].width
+                ? Math.max(pages[0].height, pages[1].height) : undefined;
             formatContent = FUAFormat.pages.map((item: any, index: number) => this.renderFUAPageFromSchema(
                 item, 
                 index+1,
                 pageSizes, 
                 printMode, 
-                mapping?.pages[index]
+                mapping?.pages[index],
+                paperHeight,
             )).join('');            
         }
 
@@ -65,23 +71,26 @@ class FUARenderingUtils {
         }
 
 
-        const anversoImagePath = path.resolve(process.cwd(), "./src/public/FUA_ANVERSO.jpg");
-        const reversoImagePath = path.resolve(process.cwd(), "./src/public/FUA_REVERSO.jpg");
-        let anversoImageBase64 = "";
-        let reversoImageBase64 = "";
+        let backgroundImage = "";
+        if (printReference) {
+            const anversoImagePath = path.resolve(process.cwd(), "./src/public/FUA_ANVERSO.jpg");
+            const reversoImagePath = path.resolve(process.cwd(), "./src/public/FUA_REVERSO.jpg");
+            let anversoImageBase64 = "";
+            let reversoImageBase64 = "";
 
-        try {
-            anversoImageBase64 = fs.readFileSync(anversoImagePath).toString("base64");
-            reversoImageBase64 = fs.readFileSync(reversoImagePath).toString("base64");
-        } catch (err) {
-            console.error("Error in FUA Rendering Utils - renderFUAFormat: Could not read background image files from public directory.", err);
-            throw new Error("Error in FUA Rendering Utils - renderFUAFormat: Could not read background image files from public directory.");
+            try {
+                anversoImageBase64 = fs.readFileSync(anversoImagePath).toString("base64");
+                reversoImageBase64 = fs.readFileSync(reversoImagePath).toString("base64");
+            } catch (err) {
+                console.error("Error in FUA Rendering Utils - renderFUAFormat: Could not read background image files from public directory.", err);
+                throw new Error("Error in FUA Rendering Utils - renderFUAFormat: Could not read background image files from public directory.");
+            }
+
+            backgroundImage = `
+                <img src="data:image/jpeg;base64,${anversoImageBase64}" alt="" style="position: absolute; top: -1.3mm; left:1.0mm; height: 340mm; width: 210mm;" />
+                <img src="data:image/jpeg;base64,${reversoImageBase64}" alt="" style="position: absolute; top: 340mm; left: 0; height: 340mm; width: 215mm;" />
+            `;
         }
-
-        let backgroundImage = `
-            <img src="data:image/jpeg;base64,${anversoImageBase64}" alt="" style="position: absolute; top: -1.3mm; left:1.0mm; height: 340mm; width: 210mm;" />
-            <img src="data:image/jpeg;base64,${reversoImageBase64}" alt="" style="position: absolute; top: 340mm; left: 0; height: 340mm; width: 215mm;" />
-        `;
         let htmlContent = dedentCustom(`
             <!DOCTYPE html>
             <html lang="es">
@@ -96,7 +105,7 @@ class FUARenderingUtils {
                 </head>
                 <body>
                     
-                    ${ printReference != null && printReference === true ? backgroundImage : "" }           
+                    ${backgroundImage}
                     ${ formatContent }        
                                         
                 </body>
@@ -107,7 +116,7 @@ class FUARenderingUtils {
     };
 
     // Render FUA Page from jsonc schema
-    public static renderFUAPageFromSchema( auxFUAPage : FUAPage, pageIndex: number, pageSizes: { value: string} ,printMode: boolean, mapping?: any ): string {
+    public static renderFUAPageFromSchema( auxFUAPage : FUAPage, pageIndex: number, pageSizes: { value: string} ,printMode: boolean, mapping?: any, paperHeight = auxFUAPage.height): string {
         
         let pageContent = '';
         
@@ -138,7 +147,7 @@ class FUARenderingUtils {
         let auxPageSizes: string = `
             @page fua-page-size-${pageIndex.toString()} {
                 margin: 0;
-                size: ${auxFUAPage.width.toFixed(1)}mm ${auxFUAPage.height.toFixed(1)}mm;
+                size: ${auxFUAPage.width.toFixed(1)}mm ${paperHeight.toFixed(1)}mm;
             }
 
             #fua-page-${pageIndex.toString()} {

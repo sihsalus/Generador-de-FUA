@@ -97,15 +97,14 @@ function tablerenderer_row( auxRow : any, index : number, colAmount : number, pr
             </style>
             `;
         }
-        // Text from mapping
-        let textFromMapping = '';
-        if(mapping !== undefined){
-            textFromMapping = mapping.find( (aux: any) => aux.column === i+1)?.valueToPut
-        }
+        // A mapped data cell may replace a template sample. Labels and unmapped
+        // cells keep their original contents. Visit data is always escaped.
+        const mapped = mapping?.find((entry: any) => entry.column === i + 1);
+        const cellText = mapped?.replaceText ? '' : cells?.[i]?.text ?? '';
         let auxCellContent = `
             ${extraStyles}
             <td id="${prefix}-row-${index}-cell-${i}" class="field-border text-container ${printMode ? 'format-related-print' : ''}" > 
-                ${cells?.[i]?.text ?? ''} ${visitText(textFromMapping)}
+                ${cellText} ${visitText(mapped?.valueToPut)}
             </td>
         `;
         rowContent.push(auxCellContent);

@@ -1,15 +1,19 @@
 import { afterEach, beforeEach, describe, expect, jest, test } from '@jest/globals';
 import { PDFDocument } from 'pdf-lib';
 import { readFileSync } from 'node:fs';
-import { parse } from 'jsonc-parser';
+import { signedOutput } from './storedFuaPdf';
 
 jest.mock('../implementation/sequelize/FUAFromVisitImplementation', () => ({
     __esModule: true,
-    default: { createSequelize: jest.fn() },
+    default: {
+        createSequelize: jest.fn(),
+        getByIdSequelize: jest.fn(),
+        withTransaction: (write: (tx: unknown) => unknown) => write({}),
+    },
 }));
 jest.mock('./FUAFormatFromSchemaService', () => ({ __esModule: true, default: { getByIdOrUUID: jest.fn() } }));
 jest.mock('./BaseEntityVersionService', () => ({ __esModule: true, default: { create: jest.fn() } }));
-jest.mock('./FUAFromVisitPDFService', () => ({ __esModule: true, default: { create: jest.fn() } }));
+jest.mock('./FUAFromVisitPDFService', () => ({ __esModule: true, default: { create: jest.fn(), getSignedCopy: jest.fn() } }));
 jest.mock('../modelsTypeScript/BaseEntity', () => ({ __esModule: true, default: class {} }));
 jest.mock('../utils/queueImplementation', () => ({ __esModule: true, default: {} }));
 
@@ -17,7 +21,6 @@ import FUAFromVisitImplementation from '../implementation/sequelize/FUAFromVisit
 import BaseEntityVersionService from './BaseEntityVersionService';
 import FUAFormatFromSchemaService from './FUAFormatFromSchemaService';
 import FUAFromVisitPDFService from './FUAFromVisitPDFService';
-import FUAFormat from '../modelsTypeScript/FUAFormat';
 import FUAFromVisitService from './FUAFromVisitService';
 
 const actualTemplate = readFileSync('src/utils/FUA_Schema_Examples/FUA_1.0.jsonc', 'utf8');
@@ -41,7 +44,7 @@ describe('signature of the stored FUA', () => {
             uuid: 'fua',
             dataValues: { id: 1 },
         } as never);
-        jest.mocked(BaseEntityVersionService.create).mockResolvedValue({ uuid: 'version' } as never);
+        jest.mocked(BaseEntityVersionService.create).mockResolvedValue({ uuid: 'version', id: 17 });
         const document = await PDFDocument.create();
         document.addPage();
         jest.spyOn(FUAFromVisitService, 'generatePdf').mockResolvedValue(await document.save());
@@ -80,7 +83,7 @@ describe('signature of the stored FUA', () => {
         expect(FUAFromVisitPDFService.create).toHaveBeenCalledTimes(1);
     });
 
-    test('keeps other fields empty in the archive and isolates successive visits', async () => {
+    test('leaves missing and conflicting identifiers blank, without copying the previous visit', async () => {
         const patient = { identifiers: [{ display: 'DNI = 00112233' }] };
         await FUAFromVisitService.create({ ...visit, payload: { patient } });
         await FUAFromVisitService.create(visit);
@@ -89,9 +92,66 @@ describe('signature of the stored FUA', () => {
         const [[first], [next], [conflict]] = jest.mocked(FUAFromVisitService.generatePdf).mock.calls;
         expect(first.includes('00112233')).toBe(true);
         expect(first.includes('7-00112233')).toBe(false);
-        const blank = await new FUAFormat(parse(actualTemplate)).renderHtmlContent(false);
-        expect(next === blank).toBe(true);
-        expect(conflict === blank).toBe(true);
+        expect(conflict === next).toBe(true);
+        for (const value of ['00112233', '00223344', '###', '???', 'SANTA CLOTILDE']) {
+            expect(next.includes(value)).toBe(false);
+        }
+    });
+
+    test('uses the full visit, signs once and serves the exact copy after creation', async () => {
+        const sign = jest.spyOn(FUAFromVisitService, 'pdfMetadataHashSignature');
+        await FUAFromVisitService.create({ ...visit, payload: {
+            patient: { identifiers: [{ display: 'DNI = 00112233' }] },
+            sisInsuranceNumber: '071-2-00112233',
+            visitType: { name: 'Emergencia' },
+        } });
+        const [html] = jest.mocked(FUAFromVisitService.generatePdf).mock.calls[0];
+        expect(html.includes('2-00112233')).toBe(true);
+        const lines = (html.match(/<tr\b[^>]*>[\s\S]*?<\/tr>/g) ?? []).map(row => row
+            .replace(/<style[^>]*>[\s\S]*?<\/style>/g, '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim());
+        expect(lines).toContain('EMERGENCIA X');
+        expect(lines).toContain('INTRAMURAL X');
+        expect(lines).not.toContain('AMBULATORIA X');
+        const [saved, transaction] = jest.mocked(FUAFromVisitImplementation.createSequelize).mock.calls[0];
+        const [copy, pdfTransaction] = jest.mocked(FUAFromVisitPDFService.create).mock.calls[0];
+        expect(transaction).toBeDefined();
+        expect(pdfTransaction).toBe(transaction);
+        expect(jest.mocked(BaseEntityVersionService.create).mock.calls[0][4]).toBe(transaction);
+        expect(copy).toMatchObject({ visitId: 1, versionId: 17, visitUuid: 'fua' });
+        expect(saved.output).toEqual(signedOutput(copy.fileData));
+        jest.mocked(FUAFromVisitImplementation.getByIdSequelize).mockResolvedValue({ ...saved, id: 1 } as never);
+        jest.mocked(FUAFromVisitPDFService.getSignedCopy).mockResolvedValue(copy.fileData);
+        expect(await FUAFromVisitService.getSignedPdf('1')).toEqual(copy.fileData);
+        expect(FUAFromVisitService.generatePdf).toHaveBeenCalledTimes(1);
+        expect(sign).toHaveBeenCalledTimes(1);
+    });
+
+    test('never regenerates a missing or unverified copy as an original', async () => {
+        const output = signedOutput(Buffer.from('synthetic'));
+        jest.mocked(FUAFromVisitImplementation.getByIdSequelize).mockResolvedValue({ id: 11, output } as never);
+        jest.mocked(FUAFromVisitPDFService.getSignedCopy).mockRejectedValueOnce(new Error('missing'));
+        await expect(FUAFromVisitService.getSignedPdf('11')).rejects.toThrow('missing');
+        expect(FUAFromVisitService.generatePdf).not.toHaveBeenCalled();
+    });
+
+    test('reprints a legacy visit without modifying the original', async () => {
+        jest.mocked(FUAFromVisitImplementation.getByIdSequelize).mockResolvedValue({
+            id: 11, output: Buffer.from('Hello, I am stored as a blob!'), FUAFormatFromSchemaId: 1,
+            payload: JSON.stringify({ patient: { identifiers: [{ display: 'DNI = 00112233' }] } }),
+        } as never);
+        const pdf = await FUAFromVisitService.getSignedPdf('11');
+        expect(await FUAFromVisitService.hashSignatureVerification(pdf, testKey)).toBe(true);
+        expect(jest.mocked(FUAFromVisitService.generatePdf).mock.calls[0][0].includes('00112233')).toBe(true);
+        expect(FUAFromVisitPDFService.getSignedCopy).not.toHaveBeenCalled();
+        expect(FUAFromVisitPDFService.create).not.toHaveBeenCalled();
+    });
+
+    test('a rendering failure or an invalid signature cannot leave a visit', async () => {
+        jest.mocked(FUAFromVisitService.generatePdf).mockRejectedValueOnce(new Error('no renderer'));
+        await expect(FUAFromVisitService.create(visit)).rejects.toThrow('no renderer');
+        jest.spyOn(FUAFromVisitService, 'hashSignatureVerification').mockResolvedValueOnce(false);
+        await expect(FUAFromVisitService.create(visit)).rejects.toThrow('Cannot verify');
+        expect(FUAFromVisitImplementation.createSequelize).not.toHaveBeenCalled();
     });
 
     test('does not create a visit when the PDF cannot be protected', async () => {

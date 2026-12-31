@@ -18,5 +18,6 @@ export function getDatabaseConfig(
     host: environment.DB_HOST || 'localhost',
     port,
     dialect: 'postgres',
+    logging: false,
   };
 }

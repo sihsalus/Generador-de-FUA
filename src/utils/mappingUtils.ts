@@ -1,7 +1,7 @@
 import createMapping from "./FUA_Mapping_Examples/FUA_Mapping_1.0.js";
 
-export function visitMapping(visit: unknown, options: { identityOnly?: boolean } = {}) {
-    const mapping = createMapping(options);
+export function visitMapping(visit: unknown) {
+    const mapping = createMapping();
     importPayloadToMapping(JSON.stringify(visit), mapping);
     return mapping;
 }

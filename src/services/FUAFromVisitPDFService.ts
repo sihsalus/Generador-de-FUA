@@ -1,4 +1,4 @@
-import { protectStoredPdf, readStoredPdf } from './storedFuaPdf';
+import { protectStoredPdf, isLegacyOutput, readStoredPdf, signedCopyTag, signedOutput } from './storedFuaPdf';
 import BaseEntity from "../modelsTypeScript/BaseEntity";
 
 import FUAFromVisitPDFImplementation from "../implementation/sequelize/FUAFromVisitPDFImplementation";
@@ -6,108 +6,37 @@ import BaseEntityVersionService from "./BaseEntityVersionService";
 import { Version_Actions } from "../utils/VersionConstants";
 import FUAFromVisitService from "./FUAFromVisitService";
 import { isValidUUIDv4 } from "../utils/utils";
-import {z} from "zod";
-import FUAFormat from "../modelsTypeScript/FUAFormat";
-import * as path from 'path';
-import { importPayloadToMapping } from "../utils/mappingUtils";
-
-
-const newFUAFromVisitPDFSchema = z.object({
-    name: z.string(),
-    fileData: z.instanceof(Buffer),
-    versionTag: z.string().optional(),
-    versionCounter: z.number().int().positive().optional(),
-    FUAFromVisitModelId: z.number().int().positive(),
-    BaseEntityVersionModelId: z.string().or(z.number().int().positive()),
-    createdBy: z.string()
-})
-
+import type { Transaction } from "sequelize";
 
 class FUAFromVisitPDFService {
-
+    // Only the visit creator calls this method. Use its freshly inserted parent
+    // and version rather than querying the uncommitted rows on another connection.
     async create(data: {
-            name: string;
-            fileData: Buffer;
-            versionTag?: string;
-            versionCounter? : number;
-            FUAFromVisitModelId: number;
-            BaseEntityVersionModelId: string | number;
-            createdBy: string;
-        }
-    ){
-        //Object validation
-        const result = newFUAFromVisitPDFSchema.safeParse(data);
-        if( !result.success ){
-            console.error('Error in FUAFromVisitPDF Service - createFUAPage: ZOD validation. \n', result.error);
-            const newError = new Error('Error in FUAFromVisitPDF Service - create: ZOD validation. ');
-            (newError as any).details = result.error;
-            throw newError;
-        }        
-
-        // Check if FUAFormatFromVisitModel exists
-        let auxFUAFromVisit = null;
-        try {
-            auxFUAFromVisit = await FUAFromVisitService.getByIdOrUUID(data.FUAFromVisitModelId.toString());
-        }catch(err: any){
-            console.error(`Error in FUA From Visit PDF service - create - consultinf FormatFromVisit:  `, err);
-            throw new Error(`Error in FUA From Visit PDF service - create- consultinf FormatFromVisit:  ` + (err as Error).message);
-        }
-        if(auxFUAFromVisit == null){
-            // FUAFromVisit sent doesnt exist
-            const newError = new Error(`Error in FUA From Visit PDF Service - create: FUAFromVisit identified with ${data.FUAFromVisitModelId} doesnt exist. `);
-            throw newError;
-        }
-
-        let auxBaseEntityVersion = null;
-        try {
-            auxBaseEntityVersion = await BaseEntityVersionService.getByIdOrUUID({id: data.BaseEntityVersionModelId.toString(), type: "FUAFromVisit"});
-        }catch(err: any){
-            console.error(`Error in FUA From Visit PDF service - create - consultinf FormatFromVisit:  `, err);
-            throw new Error(`Error in FUA From Visit PDF service - create- consultinf FormatFromVisit:  ` + (err as Error).message);
-        }
-        if(auxBaseEntityVersion == null){
-            // auxBaseEntityVersion sent doesnt exist
-            const newError = new Error(`Error in FUA From Visit PDF Service - create: BaseEntityVersion identified with ${data.FUAFromVisitModelId} doesnt exist. `);
-            throw newError;
-        }
-           
-        let newData = {
+        name: string;
+        fileData: Buffer;
+        visitId: number;
+        visitUuid: string;
+        versionId: number;
+        createdBy: string;
+    }, transaction: Transaction) {
+        const pdf = await FUAFromVisitPDFImplementation.createSequelize({
             name: data.name,
             fileData: protectStoredPdf(data.fileData),
-            versionTag: data.versionTag ?? "1.0",
-            versionCounter: data.versionCounter ?? 1,
-            FUAFromVisitModelId: data.FUAFromVisitModelId,
-            BaseEntityVersionModelId: auxBaseEntityVersion.id,
-            createdBy: data.createdBy
-        }
+            versionTag: signedCopyTag,
+            versionCounter: 1,
+            FUAFromVisitModelId: data.visitId,
+            BaseEntityVersionModelId: data.versionId,
+            createdBy: data.createdBy,
+        }, transaction);
 
-        let returnedPDF = null;
-        try{
-            returnedPDF = await FUAFromVisitPDFImplementation.createSequelize(newData);
-        } catch (err: unknown){
-            console.error(`Error in FUA From Visit service - create:  `, err);
-            throw new Error(`Error in FUA From Visit service - create:  ` + (err as Error).message);
-        }  
-
-        //Create version 
-        try{
-            let newVersion = await BaseEntityVersionService.create(
-                new BaseEntity(returnedPDF.dataValues),
-                "FUAFromVisitPDF",
-                Version_Actions.CREATE,
-                [ {
-                    type: "FUAFromVisit",
-                    uuid: auxFUAFromVisit.uuid
-                } ]
-            );
-        }catch(error: any){
-            (error as Error).message =  'Error in FUA From Visit Service:  ' + (error as Error).message;
-            throw error;
-        }
-
-        return {
-            uuid: returnedPDF.uuid
-        };
+        await BaseEntityVersionService.create(
+            new BaseEntity(pdf.dataValues),
+            "FUAFromVisitPDF",
+            Version_Actions.CREATE,
+            [{ type: "FUAFromVisit", uuid: data.visitUuid }],
+            transaction,
+        );
+        return { uuid: pdf.uuid };
     }
 
     async getByIdOrUUID (idReceived: string){
@@ -159,17 +88,31 @@ class FUAFromVisitPDFService {
 
     
 
-    async getPDF(id: string){
-        let pdfBytes = null;
-        try{
-            const FUAFromVisitPDF = await this.getByIdOrUUID(id);
-            pdfBytes = readStoredPdf(FUAFromVisitPDF.fileData);
-        } catch (err: unknown){
-            console.error('Error in FUA From Visit PDF Service - getPDF: ', err);
-            (err as Error).message =  'Error in FUA From Visit PDF Service - getPDF: ' + (err as Error).message;
-            throw err;
+    async getSignedCopy(visit: { id: number; output: Buffer }, expectedId?: number): Promise<Buffer> {
+        const copy = await FUAFromVisitPDFImplementation.getOriginalForVisit(visit.id);
+        if (copy.versionTag !== signedCopyTag || (expectedId !== undefined && copy.id !== expectedId)) {
+            throw new Error('Mismatched FUA PDF reference');
         }
-        return pdfBytes;
+        const bytes = readStoredPdf(copy.fileData, true);
+        const key = process.env.SECRET_KEY;
+        if (!key || !signedOutput(bytes).equals(visit.output)
+            || !await FUAFromVisitService.hashSignatureVerification(bytes, key)) {
+            throw new Error('Cannot verify the archived FUA PDF');
+        }
+        return bytes;
+    }
+
+    async getPDF(id: string) {
+        const copy = await this.getByIdOrUUID(id);
+        if (!copy) throw new Error('FUA PDF not found');
+        const visit = await FUAFromVisitService.getByIdOrUUID(String(copy.FUAFromVisitModelId));
+        if (!visit) throw new Error('FUA visit not found');
+        if (copy.versionTag !== signedCopyTag) {
+            // Never treat a damaged tag as permission to bypass a new visit's original.
+            if (!isLegacyOutput(visit.output)) throw new Error('Mismatched FUA PDF reference');
+            return readStoredPdf(copy.fileData);
+        }
+        return this.getSignedCopy(visit, copy.id);
     }
 }
 
