@@ -18,6 +18,7 @@ import {FUAReference} from "../utils/queueImplementation";
 //Instance import 
 import fuaQueue from "../utils/queueImplementation";
 import { visitMapping } from "../utils/mappingUtils";
+import { visitLayoutKeyword } from "../utils/visitPage";
 
 // Schemas
 const newFUAFromVisitSchema = z.object({
@@ -159,16 +160,23 @@ class FUAFromVisitService {
         };
     };
     
-    private async renderVisit(visit: { FUAFormatFromSchemaId: number; payload: string }) {
+    private async renderVisit(visit: { FUAFormatFromSchemaId: number; payload: string }, layout: 'original' | 'clean') {
         const schema = await FUAFormatFromSchemaService.getByIdOrUUID(String(visit.FUAFormatFromSchemaId));
-        const format = new FUAFormat(schema);
+        const format = layout === 'clean' ? FUAFormat.forVisit(schema) : new FUAFormat(schema);
         return format.renderHtmlContent(false, visitMapping({ payload: JSON.parse(visit.payload) }));
     }
 
     async getRender(id: string) {
         const visit = await this.getByIdOrUUID(id);
         if (!visit) throw new Error('FUA visit not found');
-        return this.renderVisit(visit);
+        if (isLegacyOutput(visit.output)) return this.renderVisit(visit, 'clean');
+
+        // Use only metadata from the verified archive. Never fall back to a
+        // reconstructed preview when the signed original is missing or invalid.
+        const copy = await FUAFromVisitPDFService.getSignedCopy(visit);
+        const pdf = await PDFDocument.load(copy, { updateMetadata: false });
+        const clean = pdf.getKeywords()?.split(/\s+/).includes(visitLayoutKeyword);
+        return this.renderVisit(visit, clean ? 'clean' : 'original');
     }
 
     async hashSignatureVerification(pdfBytes : any, secretKey : any) : Promise<Boolean>{
@@ -250,7 +258,7 @@ class FUAFromVisitService {
         // using the saved visit, without changing its original PDF.
         const key = process.env.SECRET_KEY;
         if (!key) throw new Error('Missing SECRET_KEY');
-        const bytes = await this.generatePdf(await this.renderVisit(visit));
+        const bytes = await this.generatePdf(await this.renderVisit(visit, 'clean'));
         return this.pdfMetadataHashSignature(bytes, key);
     }
 

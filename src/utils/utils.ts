@@ -29,7 +29,7 @@ export async function createDemoFormat(printMode : boolean, printReference?: boo
     const jsoncPath = path.resolve(process.cwd(), "./src/utils/FUA_Schema_Examples/FUA_1.0.jsonc");
     const jsoncContent = fs.readFileSync(jsoncPath, 'utf-8');
     const parsed = parse(jsoncContent);
-    let auxFormat = await new FUAFormat(parsed);
+    const auxFormat = FUAFormat.forVisit(parsed);
 
     const visitPath = path.resolve(process.cwd(), "./src/utils/VisitExamples/Visit2.json");
     const mapping = visitMapping(JSON.parse(fs.readFileSync(visitPath, "utf8")));
