@@ -122,8 +122,39 @@ describe('signature of the stored FUA', () => {
         jest.mocked(FUAFromVisitImplementation.getByIdSequelize).mockResolvedValue({ ...saved, id: 1 } as never);
         jest.mocked(FUAFromVisitPDFService.getSignedCopy).mockResolvedValue(copy.fileData);
         expect(await FUAFromVisitService.getSignedPdf('1')).toEqual(copy.fileData);
+        const preview = await FUAFromVisitService.getRender('1');
+        expect(preview.includes('AEROCAMARA DE PLASTICO ADULTO')).toBe(false);
+        expect(preview.includes('2-00112233')).toBe(true);
+        expect(await FUAFromVisitService.hashSignatureVerification(copy.fileData, testKey)).toBe(true);
         expect(FUAFromVisitService.generatePdf).toHaveBeenCalledTimes(1);
         expect(sign).toHaveBeenCalledTimes(1);
+    });
+
+    test('reopens an earlier protected PDF with its original back, ignoring hints in the visit', async () => {
+        const doc = await PDFDocument.create();
+        doc.addPage();
+        doc.setKeywords(['sihsalus-fua-reverso-v20']);
+        const older = Buffer.from(await FUAFromVisitService.pdfMetadataHashSignature(await doc.save(), testKey));
+        const saved = Buffer.from(older);
+        jest.mocked(FUAFromVisitImplementation.getByIdSequelize).mockResolvedValue({
+            id: 7, output: signedOutput(older), FUAFormatFromSchemaId: 1,
+            payload: JSON.stringify({ layout: 'sihsalus-fua-reverso-v2' }),
+        } as never);
+        jest.mocked(FUAFromVisitPDFService.getSignedCopy).mockResolvedValue(older);
+        const html = await FUAFromVisitService.getRender('7');
+        expect(html.split('AEROCAMARA DE PLASTICO ADULTO')).toHaveLength(92);
+        expect(older).toEqual(saved);
+        expect(FUAFromVisitService.generatePdf).not.toHaveBeenCalled();
+    });
+
+    test('does not show a reconstructed preview if the protected copy fails verification', async () => {
+        jest.mocked(FUAFromVisitImplementation.getByIdSequelize).mockResolvedValue({
+            id: 9, output: signedOutput(Buffer.from('synthetic')),
+        } as never);
+        jest.mocked(FUAFromVisitPDFService.getSignedCopy).mockRejectedValueOnce(new Error('invalid archive'));
+        await expect(FUAFromVisitService.getRender('9')).rejects.toThrow('invalid archive');
+        expect(FUAFormatFromSchemaService.getByIdOrUUID).not.toHaveBeenCalled();
+        expect(FUAFromVisitService.generatePdf).not.toHaveBeenCalled();
     });
 
     test('never regenerates a missing or unverified copy as an original', async () => {
