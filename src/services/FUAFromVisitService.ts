@@ -16,6 +16,7 @@ import {FUAReference} from "../utils/queueImplementation";
 
 //Instance import 
 import fuaQueue from "../utils/queueImplementation";
+import { requireArchiveKey } from "./storedFuaPdf";
 import { visitMapping } from "../utils/mappingUtils";
 
 // Schemas
@@ -59,6 +60,9 @@ class FUAFromVisitService {
             throw new Error('Error in FUA From Visit Service - create: Missing SECRET_KEY environment variable');
         }
 
+        // Check both keys before creating a visit or a version.
+        requireArchiveKey();
+
         // Check if FUAFormatFromSchema exists
         let auxFUAFormat = null;
         try {
@@ -74,7 +78,7 @@ class FUAFromVisitService {
             throw newError;
         }
 
-        // Send data to create  
+        const identity = visitMapping({ payload: data.payload }, { identityOnly: true });
         let returnedFUA = null;
 
         // TODO: update with a new fucntion in case of the putputType sent
@@ -117,27 +121,13 @@ class FUAFromVisitService {
             throw error;
         }
 
-        // Insert FUAFromVisitPDF
-        
-        // Get the html preview of the FUAFRomVisit:
-        // - FUAFormatFromSchema (Foreign Key)
-        // Call FUAFromSchemaService and get the html preview
-        // - Mapping // TODO
-        // - Payload // TODO
-
-        // Get the htmlPreview as a string using (FUAFormatFomSchema + Mapping + Payload)
-        // Use the htmlPreview to generate the PDF bytes this.generatePDF(htmlPreview)
-        
-        //let auxFormat = await FUAFormatFromSchemaService.getByIdOrUUID(data.FUAFormatFromSchemaId);
-
-        try{
-            const aux = new FUAFormat(auxFUAFormat as FUAFormatInterface);
-            const htmlPreview : string = await aux.renderHtmlContent(false);
+        try {
+            const format = new FUAFormat(auxFUAFormat as FUAFormatInterface);
+            const htmlPreview = await format.renderHtmlContent(false, identity);
             const auxPDF_Uint8Array = await this.generatePdf(htmlPreview); // Need the pdf byte stream
             const auxPDF_Uint8ArraySigned = await this.pdfMetadataHashSignature(auxPDF_Uint8Array, secretKey);
             const auxPDFBuffer = Buffer.from(auxPDF_Uint8ArraySigned);
 
-            console.log(returnedFUA.dataValues.id);
             let auxFUAFromVisitPDF = await FUAFromVisitPDFService.create({
                 // TODO set name mechanism
                 name: ( auxFUAFormat.uuid.toString()+'_PDF' ),

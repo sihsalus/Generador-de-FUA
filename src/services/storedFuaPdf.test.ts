@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, jest, test } from '@jest/globals';
 import { encryptBuffer } from '../middleware/dataEncryption';
-import { readStoredPdf } from './storedFuaPdf';
+import { protectStoredPdf, readStoredPdf } from './storedFuaPdf';
 
 const example = Buffer.from('%PDF-1.7\nexample\n%%EOF');
 const testKey = 'synthetic-archive-only';
@@ -11,6 +11,13 @@ const protectedPdf = Buffer.concat([
 
 describe('FUA PDF storage compatibility', () => {
     afterEach(() => { jest.restoreAllMocks(); });
+
+    test('protects the copy and preserves the original PDF bytes', () => {
+        jest.replaceProperty(process, 'env', { ENCRYPTION_KEY: testKey });
+        const archived = protectStoredPdf(example);
+        expect(archived.includes(example)).toBe(false);
+        expect(readStoredPdf(archived)).toEqual(example);
+    });
 
     test('reads original files byte for byte, without needing an archive key', () => {
         jest.replaceProperty(process, 'env', {});

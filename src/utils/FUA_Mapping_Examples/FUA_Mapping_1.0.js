@@ -36,6 +36,7 @@ function sisCoverage(visit) {
 
 const nameField = (codeName, key) => ({
     codeName,
+    identity: true,
     fieldType: "Box",
     mappings: [{ target: "payload.patient.person.preferredName." + key, extraProcessing: text }]
 });
@@ -70,7 +71,7 @@ const careMarks = choices => choices.map((types, index) => ({
 }));
 
 // The renderer writes valueToPut. Each visit needs its own mapping, including concurrent previews.
-module.exports = () => ({
+const createMapping = missingIdentity => ({
     pages: [
         {
             pageNumber: 1,
@@ -204,6 +205,7 @@ module.exports = () => ({
                         {
                             // Patient Identifiers
                             codeName: "Patient Identifiers",
+                            identity: true,
                             fieldType: "Table",
                             mappings: [
                                 {
@@ -287,12 +289,13 @@ module.exports = () => ({
                         {
                             // Nro de Historia CLinica
                             codeName: "CLINIC HISTORY NUMBER",
+                            identity: true,
                             fieldType: "Box",
                             mappings: [
                                 {
                                     target: "payload.patient.identifiers",
                                     //value: "???",
-                                    extraProcessing: value => patientIdentifier(value, "N° Historia Clínica") || "???"
+                                    extraProcessing: value => patientIdentifier(value, "N° Historia Clínica") || missingIdentity
                                 }
                             ]
                         },
@@ -342,3 +345,17 @@ module.exports = () => ({
         }
     ]
 });
+
+module.exports = ({ identityOnly = false } = {}) => {
+    const mapping = createMapping(identityOnly ? "" : "???");
+    if (identityOnly) {
+        // The archive previously contained only the template. Exclude all other
+        // preview defaults, including the legacy coverage and provider fields.
+        for (const page of mapping.pages) {
+            for (const section of page.sections) {
+                section.fields = section.fields.filter(field => field.identity);
+            }
+        }
+    }
+    return mapping;
+};
