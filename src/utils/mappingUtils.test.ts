@@ -23,20 +23,20 @@ describe('FUA patient identity', () => {
         const mapping = visit([history, dni], {
             givenName: ' Lucía ', middleName: 'María', familyName: 'Prueba', familyName2: 'Muñoz'
         });
-        expect(values(mapping, 'Patient Identifiers')).toEqual(['DNI', '00112233']);
+        expect(values(mapping, 'Patient Identifiers')).toEqual(['2', '00112233']);
         expect(values(mapping, 'CLINIC HISTORY NUMBER')).toEqual(['QA-004']);
         expect(values(mapping, 'Firstname')).toEqual(['Lucía']);
         expect(values(mapping, 'Other names')).toEqual(['María']);
         expect(values(mapping, 'Paternal Lastname')).toEqual(['Prueba']);
         expect(values(mapping, 'Maternal Lastname')).toEqual(['Muñoz']);
-        expect(values(mapping, 'Healthcare Coverage')[1]).toBe('???');
+        expect(values(mapping, 'Healthcare Coverage')).toEqual(['', '']);
     });
 
     test('keeps display-only identifiers from earlier visits', () => {
         const mapping = visit([{ display: 'DNI = 00000000' }, { display: 'N° Historia Clínica = QA001' }]);
-        expect(values(mapping, 'Patient Identifiers')).toEqual(['DNI', '00000000']);
+        expect(values(mapping, 'Patient Identifiers')).toEqual(['2', '00000000']);
         expect(values(mapping, 'CLINIC HISTORY NUMBER')).toEqual(['QA001']);
-        expect(values(mapping, 'Healthcare Coverage')[1]).toBe('7-00000000');
+        expect(values(mapping, 'Healthcare Coverage')).toEqual(['', '']);
     });
 
     test('never uses a different document type, a voided id, or the first conflicting number', () => {
@@ -44,9 +44,9 @@ describe('FUA patient identity', () => {
         const voided = { ...dni, voided: true, identifier: '00998877' };
         const second = { ...dni, identifier: '00000022' };
         for (const ids of [[wrong, voided], [dni, second], [second, dni], [{ ...dni, identifier: '123' }]]) {
-            expect(values(visit(ids), 'Patient Identifiers')).toEqual(['???', '???']);
+            expect(values(visit(ids), 'Patient Identifiers')).toEqual(['', '']);
         }
-        expect(values(visit([dni, dni, voided]), 'Patient Identifiers')).toEqual(['DNI', '00112233']);
+        expect(values(visit([dni, dni, voided]), 'Patient Identifiers')).toEqual(['2', '00112233']);
     });
 
     test('does not keep identity across two previews or missing fields', () => {
@@ -54,12 +54,12 @@ describe('FUA patient identity', () => {
         const next = visit([null, history], { givenName: 'Prueba Segunda' });
         const missing = visit(null);
         expect(values(first, 'Firstname')).toEqual(['Prueba Primera']);
-        expect(values(first, 'CLINIC HISTORY NUMBER')).toEqual(['???']);
+        expect(values(first, 'CLINIC HISTORY NUMBER')).toEqual(['']);
         expect(values(next, 'Firstname')).toEqual(['Prueba Segunda']);
         expect(values(next, 'Other names')).toEqual(['']);
-        expect(values(next, 'Patient Identifiers')).toEqual(['???', '???']);
+        expect(values(next, 'Patient Identifiers')).toEqual(['', '']);
         expect(values(missing, 'Firstname')).toEqual(['']);
-        expect(values(missing, 'CLINIC HISTORY NUMBER')).toEqual(['???']);
+        expect(values(missing, 'CLINIC HISTORY NUMBER')).toEqual(['']);
     });
 
     test('renders the actual template with literal text, preserving accents and punctuation', async () => {
@@ -70,5 +70,42 @@ describe('FUA patient identity', () => {
         expect(html).toContain('A&amp;B');
         expect(html).toContain('00112233');
         expect(html).not.toContain('<QA>');
+    });
+});
+
+describe('FUA visit insurance', () => {
+    function fields(sisInsuranceNumber: unknown, identifiers: unknown[] = [dni]) {
+        const patient = { identifiers, person: { attributes: [{ value: 'E-99887766' }] } };
+        return values(visitMapping({ payload: { patient, sisInsuranceNumber } }), 'Healthcare Coverage');
+    }
+
+    test('keeps each part of an explicit regional code, including leading zeroes', () => {
+        expect(fields(' 071-2-00112233 ')).toEqual(['071', '2-00112233']);
+        expect(fields('170-E-00012345', [])).toEqual(['170', 'E-00012345']);
+    });
+
+    test('does not invent a region or a plan for a partial code', () => {
+        expect(fields('2-00112233')).toEqual(['', '2-00112233']);
+        expect(fields('E-00012345', [])).toEqual(['', 'E-00012345']);
+        expect(fields('00112233')).toEqual(['', '']);
+    });
+
+    test('keeps the temporary number separate from absent identity fields', () => {
+        const mapping = visitMapping({ payload: { sisInsuranceNumber: 'E-00012345', patient: { identifiers: [] } } });
+        expect(values(mapping, 'Patient Identifiers')).toEqual(['', '']);
+        expect(values(mapping, 'Healthcare Coverage')).toEqual(['', 'E-00012345']);
+    });
+
+    test('does not print a DNI plan for a conflicting, voided or missing document', () => {
+        expect(fields('171-2-99999999')).toEqual(['', '']);
+        expect(fields('2-00112233', [{ ...dni, voided: true }])).toEqual(['', '']);
+        expect(fields('2-00112233', [])).toEqual(['', '']);
+    });
+
+    test('ignores unsupported forms and never borrows personal or previous coverage', () => {
+        expect(fields('071-2-00112233')).toEqual(['071', '2-00112233']);
+        for (const value of [null, undefined, '', 'E-12', '100-2-00112233-1', 'unknown', '<code>', { number: 'E-00000001' }]) {
+            expect(fields(value)).toEqual(['', '']);
+        }
     });
 });

@@ -24,6 +24,15 @@ class FUAFromVisitPDFImplementation {
         return returnedPDF;
     }
 
+    async getOriginalForVisit(visitId: number) {
+        const copies = await FUAFromVisitPDFModel.findAll({
+            where: { FUAFromVisitModelId: visitId, active: true },
+            limit: 2,
+        });
+        if (copies.length !== 1) throw new Error('Expected exactly one active FUA PDF');
+        return copies[0];
+    }
+
     async getByIdSequelize(id: number){
         let returnedFUAFromVisitPDF = null;
         try{

@@ -4,6 +4,7 @@ import FUAPage, { FUAPageInterface } from "./FUAPage";
 import { any, z } from "zod";
 import { FUAPageSchema } from "./FUAPage";
 import FUARenderingUtils from "../utils/FUARendering";
+import { visitPage } from '../utils/visitPage';
 import { parse, printParseErrorCode } from "jsonc-parser";
 
 
@@ -26,7 +27,11 @@ class FUAFormat extends BaseFieldFormEntity {
     pages: Array<FUAPage>;
 
 
-    constructor(aux: FUAFormatInterface) {
+    static forVisit(template: FUAFormatInterface): FUAFormat {
+        return new FUAFormat(template, { visit: true });
+    }
+
+    constructor(aux: FUAFormatInterface, options?: { visit: boolean }) {
         const result = FUAFormatSchema.safeParse(aux);
         if (!result.success) {
             const newError = new Error('Error in FUA Format (object) - Invalid FUAFormatInterface - constructor');
@@ -35,20 +40,12 @@ class FUAFormat extends BaseFieldFormEntity {
         }
         super(aux);
         this.name = aux.name;
-        let auxContent = null;
-        
-        // Only in the case that the object comes from from DB content wont be null
-        if(aux.content !== undefined){
-            auxContent = parse(aux.content ?? '');
-            aux.pages = auxContent.pages;
-        }
-
-        this.pages = new Array<FUAPage>(); 
-        // Build the sons objects
-        if(aux.pages){
-            aux.pages.forEach( (auxPage : FUAPage, index : number) => {
+        const pages = aux.content !== undefined ? parse(aux.content ?? '').pages : aux.pages;
+        this.pages = [];
+        if (pages) {
+            pages.forEach((page: FUAPageInterface, index: number) => {
                 try {
-                    const auxNewpage = new FUAPage(auxPage as FUAPageInterface, index);
+                    const auxNewpage = new FUAPage(options?.visit ? visitPage(page) : page, index);
                     this.pages.push(auxNewpage);
                 }catch(error: unknown){
                     console.error(`Error in FUAFormat constructor (page: ${index}) - creatingPages: `, error);

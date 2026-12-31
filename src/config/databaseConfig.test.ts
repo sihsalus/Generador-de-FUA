@@ -21,6 +21,7 @@ describe('database configuration', () => {
       host: 'fua-db',
       port: 5432,
       dialect: 'postgres',
+      logging: false,
     });
   });
 

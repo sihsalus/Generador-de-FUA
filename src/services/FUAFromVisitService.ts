@@ -1,4 +1,5 @@
 import {z} from "zod";
+import { isLegacyOutput } from "./storedFuaPdf";
 
 import { isValidUUIDv4 } from "../utils/utils";
 import FUAFromVisitImplementation from "../implementation/sequelize/FUAFromVisitImplementation";
@@ -17,6 +18,7 @@ import {FUAReference} from "../utils/queueImplementation";
 //Instance import 
 import fuaQueue from "../utils/queueImplementation";
 import { visitMapping } from "../utils/mappingUtils";
+import { visitLayoutKeyword } from "../utils/visitPage";
 
 // Schemas
 const newFUAFromVisitSchema = z.object({
@@ -158,26 +160,24 @@ class FUAFromVisitService {
         };
     };
     
-    async getRender(id: string){
-        let html : string = '';
-        try {
-            let renderContent = null;
-            const FUAFromVisit = await this.getByIdOrUUID(id);
-            
-            let auxFUAFormat = await FUAFormatFromSchemaService.getByIdOrUUID(FUAFromVisit.FUAFormatFromSchemaId);
-            let auxFormat = await new FUAFormat(auxFUAFormat);
+    private async renderVisit(visit: { FUAFormatFromSchemaId: number; payload: string }, layout: 'original' | 'clean') {
+        const schema = await FUAFormatFromSchemaService.getByIdOrUUID(String(visit.FUAFormatFromSchemaId));
+        const format = layout === 'clean' ? FUAFormat.forVisit(schema) : new FUAFormat(schema);
+        return format.renderHtmlContent(false, visitMapping({ payload: JSON.parse(visit.payload) }));
+    }
 
-            const mapping = visitMapping({ payload: JSON.parse(FUAFromVisit.payload) });
-            html = await auxFormat.renderHtmlContent(false, mapping);
+    async getRender(id: string) {
+        const visit = await this.getByIdOrUUID(id);
+        if (!visit) throw new Error('FUA visit not found');
+        if (isLegacyOutput(visit.output)) return this.renderVisit(visit, 'clean');
 
-            return html
-        }catch(error: unknown){
-            console.error('Error in Utils - createDemoFormat: ', error);
-            (error as Error).message =  'Error in Utils - createDemoFormat: ' + (error as Error).message;
-            throw error;
-        } 
-        
-    };
+        // Use only metadata from the verified archive. Never fall back to a
+        // reconstructed preview when the signed original is missing or invalid.
+        const copy = await FUAFromVisitPDFService.getSignedCopy(visit);
+        const pdf = await PDFDocument.load(copy, { updateMetadata: false });
+        const clean = pdf.getKeywords()?.split(/\s+/).includes(visitLayoutKeyword);
+        return this.renderVisit(visit, clean ? 'clean' : 'original');
+    }
 
     async hashSignatureVerification(pdfBytes : any, secretKey : any) : Promise<Boolean>{
         
@@ -249,22 +249,18 @@ class FUAFromVisitService {
         }
     };
 
-    async generatePDFFromId(id : string){
-        let htmlContent = '';
-        try {
-            // Get html content
-            htmlContent = await this.getRender(id);
+    async getSignedPdf(id: string): Promise<Uint8Array> {
+        const visit = await this.getByIdOrUUID(id);
+        if (!visit) throw new Error('FUA visit not found');
+        if (!isLegacyOutput(visit.output)) return FUAFromVisitPDFService.getSignedCopy(visit);
 
-            let pdfBytes = await this.generatePdf(htmlContent);
-
-            return pdfBytes;
-        
-        } catch (err: unknown){
-            console.error('Error in FUA From Visit Service - generatePDF: ', err);
-            (err as Error).message =  'Error in FUA From Visit Service - generatePDF: ' + (err as Error).message;
-            throw err;
-        }
-    };
+        // Older archives may be empty templates. Preserve the existing reprint path
+        // using the saved visit, without changing its original PDF.
+        const key = process.env.SECRET_KEY;
+        if (!key) throw new Error('Missing SECRET_KEY');
+        const bytes = await this.generatePdf(await this.renderVisit(visit, 'clean'));
+        return this.pdfMetadataHashSignature(bytes, key);
+    }
 
     async pdfMetadataHashSignature(pdfBytes : any, secretKey : any) : Promise<Uint8Array> {
         // we open the doc to standardise 'empty' the metadata Keywords field
