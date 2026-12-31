@@ -1,39 +1,38 @@
-# Pinned: "node:lts" moves on its own and stopped building when it changed Debian version.
-FROM node:24.24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202
-
-# We use the Chromium package installed below, not a browser downloaded by npm
-ENV PUPPETEER_SKIP_DOWNLOAD=true
-ENV PUPPETEER_EXECUTABLE_PATH="/usr/bin/chromium"
-
-# Install necessary dependencies for Puppeteer and Chromium
-RUN apt update && apt install -y --no-install-recommends \
-  fonts-liberation \
-  libasound2 \
-  libatk-bridge2.0-0 \
-  libatk1.0-0 \
-  libcups2 \
-  libdrm2 \
-  libgbm1 \
-  libgtk-3-0 \
-  libnspr4 \
-  libnss3 \
-  libx11-xcb1 \
-  libxcomposite1 \
-  libxdamage1 \
-  libxrandr2 \
-  xdg-utils \
-  libu2f-udev \
-  libxshmfence1 \
-  libglu1-mesa \
-  chromium \
-  && apt-get clean \
-  && rm -rf /var/lib/apt/lists/*
+FROM node:24-alpine3.24@sha256:0a86784c21bbebb1d901d01fcfb06659da580c0d7e81a712d93e4fa2fb3a89f0 AS build
 
 WORKDIR /FUA_Generator
-# Install exactly the reviewed versions; "npm install" without the lockfile
-# would bring whatever was published that day.
-COPY package.json package-lock.json /FUA_Generator/
-RUN npm ci
-COPY . /FUA_Generator
+# Chromium is installed by the runtime image.
+ENV PUPPETEER_SKIP_DOWNLOAD=true
+COPY package.json package-lock.json ./
+RUN npm ci --ignore-scripts --no-audit --no-fund
+COPY tsconfig.json ./
+COPY src ./src
+RUN npm run build -- --sourceMap false \
+    && npm prune --omit=dev --ignore-scripts --no-audit --no-fund \
+    && find dist -name '*.test.js' -delete
+
+# Use the same Alpine base as the Node build. Only copy the runtime executable.
+FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+WORKDIR /FUA_Generator
+RUN apk upgrade --no-cache \
+    && apk add --no-cache ca-certificates chromium font-liberation libstdc++ tini tzdata \
+    && addgroup -S -g 1000 node \
+    && adduser -S -D -u 1000 -G node node \
+    && mkdir logs && chown node:node logs
+
+ENV NODE_ENV=production \
+    PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium
+COPY --from=build /usr/local/bin/node /usr/local/bin/node
+COPY --from=build /FUA_Generator/node_modules ./node_modules
+COPY --from=build /FUA_Generator/dist ./src
+COPY package.json ./
+# Keep paths shared by the renderer, static routes and preview templates.
+COPY src/public ./src/public
+COPY src/utils/FUA_Schema_Examples ./src/utils/FUA_Schema_Examples
+COPY src/utils/VisitExamples ./src/utils/VisitExamples
+COPY src/utils/FUA_FrameMapping_Examples ./src/utils/FUA_FrameMapping_Examples
+
+USER node
 EXPOSE 3000
-CMD ["npm", "start"]
+ENTRYPOINT ["/sbin/tini", "--"]
+CMD ["node", "src/index.js"]

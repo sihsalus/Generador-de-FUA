@@ -3,10 +3,9 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { parse } from 'jsonc-parser';
 import FUAFormat from "../modelsTypeScript/FUAFormat";
-import puppeteer from "puppeteer";
 const archiver = require('archiver');
 import { PassThrough } from 'stream';
-import { importPayloadToMapping } from "./mappingUtils";
+import { visitMapping } from "./mappingUtils";
 import { createPackage, sumAux } from '../services/SETISIS_PackageGenerator';
 
 
@@ -30,35 +29,11 @@ export async function createDemoFormat(printMode : boolean, printReference?: boo
     const jsoncPath = path.resolve(process.cwd(), "./src/utils/FUA_Schema_Examples/FUA_1.0.jsonc");
     const jsoncContent = fs.readFileSync(jsoncPath, 'utf-8');
     const parsed = parse(jsoncContent);
-    let auxFormat = await new FUAFormat(parsed);
+    const auxFormat = FUAFormat.forVisit(parsed);
 
-    /*
-    const mappingPath = path.resolve(process.cwd(), "./src/utils/FUA_Mapping_Examples/FUA_Mapping_1.0.js");
-    const module = await import(mappingPath);
-    const mappingObject = module.default;
-    */ 
-
-    const mappingPath = path.resolve(process.cwd(), "./src/utils/FUA_Mapping_Examples/FUA_Mapping_1.0.js");
-    delete require.cache[mappingPath];  // Clears cache for reloading
-    const mappingObject = require(mappingPath);
-    
-    /*
-    const mappingContent = fs.readFileSync(mappingPath, 'utf-8');
-    const mappingObject = eval(`(${mappingContent})`);
-    */
-    
     const visitPath = path.resolve(process.cwd(), "./src/utils/VisitExamples/Visit2.json");
-    const visitContent = fs.readFileSync(visitPath, 'utf-8');
-
-    const procMapping = importPayloadToMapping(visitContent,mappingObject);
-
-
-    let html : string = '';
-
-    //html
-  
-    //html = await FUARenderingUtils.renderFUAFormatFromSchema(parsed, printMode);
-    html  = await auxFormat.renderHtmlContent(false, mappingObject, printReference);
+    const mapping = visitMapping(JSON.parse(fs.readFileSync(visitPath, "utf8")));
+    const html = await auxFormat.renderHtmlContent(false, mapping, printReference);
     return html
   }catch(error: unknown){
     console.error('Error in Utils - createDemoFormat: ', error);
@@ -131,6 +106,7 @@ export function computeHmacHex(bytes: Uint8Array | Buffer, secretKey: string): s
 
 /** Opens a new browser. Whoever calls it must close it. */
 export async function getBrowser() {
+  const { default: puppeteer } = await import("puppeteer");
   return puppeteer.launch({
     headless: true, 
     defaultViewport: null,

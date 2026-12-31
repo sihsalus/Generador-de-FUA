@@ -1,4 +1,10 @@
-import { map } from "zod";
+import createMapping from "./FUA_Mapping_Examples/FUA_Mapping_1.0.js";
+
+export function visitMapping(visit: unknown) {
+    const mapping = createMapping();
+    importPayloadToMapping(JSON.stringify(visit), mapping);
+    return mapping;
+}
 
 /**
  * Function to get value using path

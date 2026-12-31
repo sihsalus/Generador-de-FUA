@@ -1,10 +1,14 @@
 
 import { FUAFromVisitModel } from "../../modelsSequelize";
-import { encryptBuffer } from "../../middleware/dataEncryption";
-
-const ENCRYPTION_KEY = process.env.ENCRYPTION_KEY ?? '123456789012';
+import type { Transaction } from "sequelize";
+import { sequelize } from "../../modelsSequelize/database";
 
 class FUAFromVisitImplementation {
+
+    // One transaction per request. Rendering runs before opening a connection.
+    withTransaction<T>(write: (transaction: Transaction) => Promise<T>): Promise<T> {
+        return sequelize.transaction(write);
+    }
 
     // Creation of FUA From Visit
     async createSequelize(data: {
@@ -17,22 +21,9 @@ class FUAFromVisitImplementation {
         FUAFormatFromSchemaId: number;
         // Audit Data
         createdBy: string;
-    }) {
-        let returnedFUA = null;
-        // Pass payload to Buffer
-        //const encryptedPayload = encryptBuffer(ENCRYPTION_KEY, Buffer.from(data.payload));
-        try {
-            returnedFUA = await FUAFromVisitModel.create({
-                ...data, 
-                checksum: "-"});
-        } catch (err: unknown){
-            console.error('Error in FUA From Visit Sequelize Implementation: Couldnt create FUA From Visit in database using Sequelize. ', err);
-            (err as Error).message =  'Error in FUA From Visit Sequelize Implementation: Couldnt create FUA From Visit in database using Sequelize: ' + (err as Error).message;
-            throw err;
-        }        
-
-        return returnedFUA;
-    };
+    }, transaction: Transaction) {
+        return FUAFromVisitModel.create(data, { transaction });
+    }
 
     // List FUA 
     // Pending to paginate results

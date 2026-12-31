@@ -3,6 +3,11 @@ import BaseFieldFormEntity, { BaseFieldFormEntityInterface } from "./BaseFieldFo
 import FUARenderingUtils from "../utils/FUARendering";
 import {z} from "zod";
 
+// Values from a visit are always text, even when the form contains HTML labels.
+function visitText(value: unknown): string {
+    return String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
 export interface FUAFieldInterface extends BaseFieldFormEntityInterface{
     top: number;
     left: number;
@@ -92,15 +97,16 @@ function tablerenderer_row( auxRow : any, index : number, colAmount : number, pr
             </style>
             `;
         }
-        // Text from mapping
-        let textFromMapping = '';
-        if(mapping !== undefined){
-            textFromMapping = mapping.find( (aux: any) => aux.column === i+1)?.valueToPut
-        }
+        // A mapped data cell may replace a template sample. Labels and unmapped
+        // cells keep their original contents. Visit data is always escaped.
+        const mapped = mapping?.find((entry: any) => entry.column === i + 1);
+        const cellText = mapped?.replaceText ? '' : cells?.[i]?.text ?? '';
+        // Two lines fit a 4.5 mm diagnosis row. Do not clip a long clinical label.
+        const wrap = mapped?.wrapText ? 'style="white-space: normal; overflow-wrap: anywhere; font-size: 1.85mm; line-height: 1;"' : '';
         let auxCellContent = `
             ${extraStyles}
-            <td id="${prefix}-row-${index}-cell-${i}" class="field-border text-container ${printMode ? 'format-related-print' : ''}" > 
-                ${cells?.[i]?.text ?? ''} ${textFromMapping ?? ''}
+            <td id="${prefix}-row-${index}-cell-${i}" ${wrap} class="field-border text-container ${printMode ? 'format-related-print' : ''}" >
+                ${cellText} ${visitText(mapped?.valueToPut)}
             </td>
         `;
         rowContent.push(auxCellContent);
@@ -324,7 +330,7 @@ export class FUAField_Box extends FUAField {
         // Dont forget to add width in logicAditionalStyles
         let fieldContent = `
             <tr>
-                <td class="text-container ${printMode ? 'format-related-print' : ''}"> ${this.text ?? ''} ${mapping?.mappings?.[0]?.valueToPut ?? ''}</td>
+                <td class="text-container ${printMode ? 'format-related-print' : ''}"> ${this.text ?? ''} ${visitText(mapping?.mappings?.[0]?.valueToPut)}</td>
             </tr>
         `;
         logicAditionalStyles.value += `

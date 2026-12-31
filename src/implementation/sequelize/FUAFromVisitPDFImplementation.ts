@@ -1,4 +1,5 @@
 
+import type { Transaction } from 'sequelize';
 import { FUAFromVisitPDFModel } from '../../modelsSequelize';
 
 
@@ -12,16 +13,17 @@ class FUAFromVisitPDFImplementation {
         FUAFromVisitModelId: number;
         BaseEntityVersionModelId: number;
         createdBy: string;
-    }) {
-        let returnedPDF = null;
-        try{
-            returnedPDF = await FUAFromVisitPDFModel.create({...data});
-        } catch (err: unknown){
-            console.error('Error in FUA From Visit PDF Sequelize Implementation: Couldnt create FUA From Visit PDF in database using Sequelize. ', err);
-            (err as Error).message =  'Error in FUA From Visit PDF Sequelize Implementation: Couldnt create FUA From Visit PDF in database using Sequelize: ' + (err as Error).message;
-            throw err;
-        }
-        return returnedPDF;
+    }, transaction: Transaction) {
+        return FUAFromVisitPDFModel.create(data, { transaction });
+    }
+
+    async getOriginalForVisit(visitId: number) {
+        const copies = await FUAFromVisitPDFModel.findAll({
+            where: { FUAFromVisitModelId: visitId, active: true },
+            limit: 2,
+        });
+        if (copies.length !== 1) throw new Error('Expected exactly one active FUA PDF');
+        return copies[0];
     }
 
     async getByIdSequelize(id: number){

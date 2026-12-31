@@ -10,19 +10,20 @@ const {PDFDocument} = require ('pdf-lib');
 import { computeHmacHex } from "../utils/utils";
 import { getBrowser } from "../utils/utils";
 import FUAFromVisitPDFService from "./FUAFromVisitPDFService";
-import * as path from 'path';
 
 import FUAFormat, { FUAFormatInterface } from "../modelsTypeScript/FUAFormat";
 import {FUAReference} from "../utils/queueImplementation";
 
 //Instance import 
 import fuaQueue from "../utils/queueImplementation";
-import { importPayloadToMapping } from "../utils/mappingUtils";
+import { isLegacyOutput, requireArchiveKey, signedOutput } from "./storedFuaPdf";
+import { visitMapping } from "../utils/mappingUtils";
+import { visitLayoutKeyword } from "../utils/visitPage";
 
 // Schemas
 const newFUAFromVisitSchema = z.object({
     // FUA Data, checksum not needed
-    payload: z.record(z.any()), 
+    payload: z.record(z.string(), z.any()),
     schemaType: z.string(),    
     // Audit Data
     outputType: z.string(),
@@ -60,6 +61,9 @@ class FUAFromVisitService {
             throw new Error('Error in FUA From Visit Service - create: Missing SECRET_KEY environment variable');
         }
 
+        // Check both keys before creating a visit or a version.
+        requireArchiveKey();
+
         // Check if FUAFormatFromSchema exists
         let auxFUAFormat = null;
         try {
@@ -75,121 +79,62 @@ class FUAFromVisitService {
             throw newError;
         }
 
-        // Send data to create  
-        let returnedFUA = null;
+        const format = FUAFormat.forVisit(auxFUAFormat as FUAFormatInterface);
+        const mapping = visitMapping({ payload: data.payload });
+        const html = await format.renderHtmlContent(false, mapping);
+        const signed = Buffer.from(await this.pdfMetadataHashSignature(await this.generatePdf(html), secretKey, visitLayoutKeyword));
+        if (!await this.hashSignatureVerification(signed, secretKey)) {
+            throw new Error('Cannot verify the generated FUA PDF');
+        }
 
-        // TODO: update with a new fucntion in case of the putputType sent
-        // Auxiliar file
-        // Example: save a blob
-        const buffer = Buffer.from('Hello, I am stored as a blob!');
-
-        try {
-            //Payload validation
-            //const aux = JSON.parse(data.payload);
-
-            returnedFUA = await FUAFromVisitImplementation.createSequelize({
+        return FUAFromVisitImplementation.withTransaction(async transaction => {
+            const visit = await FUAFromVisitImplementation.createSequelize({
                 payload: JSON.stringify(data.payload),
                 schemaType: data.schemaType,
                 outputType: data.outputType,
-                output: buffer,
+                output: signedOutput(signed),
                 FUAFormatFromSchemaId: auxFUAFormat.id,
-                // Audit Data
                 createdBy: data.createdBy,
-            });
-        } catch (err: unknown){
-            console.error(`Error in FUA From Visit service - create:  `, err);
-            throw new Error(`Error in FUA From Visit service - create:  ` + (err as Error).message);
-        }
-
-        // Insert version
-        let newVersion = null;
-        try{
-                newVersion = await BaseEntityVersionService.create(
-                new BaseEntity(returnedFUA.dataValues),
+            }, transaction);
+            const version = await BaseEntityVersionService.create(
+                new BaseEntity(visit.dataValues),
                 "FUAFromVisit",
                 Version_Actions.CREATE,
-                [ {
-                    type: "FUAFormatFromSchema",
-                    uuid: auxFUAFormat.uuid
-                } ]
+                [{ type: "FUAFormatFromSchema", uuid: auxFUAFormat.uuid }],
+                transaction,
             );
-        }catch(error: any){
-            (error as Error).message =  'Error in FUA From Visit Service:  ' + (error as Error).message;
-            throw error;
-        }
 
-        // Insert FUAFromVisitPDF
-        
-        // Get the html preview of the FUAFRomVisit:
-        // - FUAFormatFromSchema (Foreign Key)
-        // Call FUAFromSchemaService and get the html preview
-        // - Mapping // TODO
-        // - Payload // TODO
+            await FUAFromVisitPDFService.create({
+                name: auxFUAFormat.uuid + '_PDF',
+                fileData: signed,
+                visitId: visit.dataValues.id,
+                visitUuid: visit.uuid,
+                versionId: version.id,
+                createdBy: data.createdBy,
+            }, transaction);
 
-        // Get the htmlPreview as a string using (FUAFormatFomSchema + Mapping + Payload)
-        // Use the htmlPreview to generate the PDF bytes this.generatePDF(htmlPreview)
-        
-        //let auxFormat = await FUAFormatFromSchemaService.getByIdOrUUID(data.FUAFormatFromSchemaId);
+            return { uuid: visit.uuid };
+        });
+    }
 
-        try{
-            const aux = new FUAFormat(auxFUAFormat as FUAFormatInterface);
-            const htmlPreview : string = await aux.renderHtmlContent(false);
-            const auxPDF_Uint8Array = await this.generatePdf(htmlPreview); // Need the pdf byte stream
-            const auxPDF_Uint8ArraySigned = await this.pdfMetadataHashSignature(auxPDF_Uint8Array, secretKey);
-            const auxPDFBuffer = Buffer.from(auxPDF_Uint8ArraySigned);
+    private async renderVisit(visit: { FUAFormatFromSchemaId: number; payload: string }, layout: 'original' | 'clean') {
+        const schema = await FUAFormatFromSchemaService.getByIdOrUUID(String(visit.FUAFormatFromSchemaId));
+        const format = layout === 'clean' ? FUAFormat.forVisit(schema) : new FUAFormat(schema);
+        return format.renderHtmlContent(false, visitMapping({ payload: JSON.parse(visit.payload) }));
+    }
 
-            console.log(returnedFUA.dataValues.id);
-            let auxFUAFromVisitPDF = await FUAFromVisitPDFService.create({
-                // TODO set name mechanism
-                name: ( auxFUAFormat.uuid.toString()+'_PDF' ),
-                fileData: (auxPDFBuffer as Buffer),
-                versionTag: "1.0",
-                versionCounter: 1,
-                FUAFromVisitModelId: returnedFUA.dataValues.id,
-                BaseEntityVersionModelId: newVersion.uuid,
-                createdBy: data.createdBy
-            });            
-        } catch (err: unknown){
-            console.error(`Error in FUA From Visit service - create:  `, err);
-            throw new Error(`Error in FUA From Visit service - create:  ` + (err as Error).message);
-        }
+    async getRender(id: string) {
+        const visit = await this.getByIdOrUUID(id);
+        if (!visit) throw new Error('FUA visit not found');
+        if (isLegacyOutput(visit.output)) return this.renderVisit(visit, 'clean');
 
-        return {
-            uuid: returnedFUA.uuid
-        };
-    };
-    
-    async getRender(id: string){
-        let html : string = '';
-        try {
-            let renderContent = null;
-            const FUAFromVisit = await this.getByIdOrUUID(id);
-            
-            let auxFUAFormat = await FUAFormatFromSchemaService.getByIdOrUUID(FUAFromVisit.FUAFormatFromSchemaId);
-            let auxFormat = await new FUAFormat(auxFUAFormat);
-
-            // TODO: replace generic mapping
-            const mappingPath = path.resolve(process.cwd(), "./src/utils/FUA_Mapping_Examples/FUA_Mapping_1.0.js");
-            const module = await import(mappingPath);
-            const mappingObject = module.default;
-
-            const visitContent = FUAFromVisit.payload;
-            const auxObject = {
-                payload: JSON.parse(visitContent)
-            };
-
-            const procMapping = importPayloadToMapping(JSON.stringify(auxObject),mappingObject);
-            
-            html  = await auxFormat.renderHtmlContent(false, mappingObject);
-        
-            return html
-        }catch(error: unknown){
-            console.error('Error in Utils - createDemoFormat: ', error);
-            (error as Error).message =  'Error in Utils - createDemoFormat: ' + (error as Error).message;
-            throw error;
-        } 
-        
-    };
+        // Use only metadata from the verified archive. Never fall back to a
+        // reconstructed preview when the signed original is missing or invalid.
+        const copy = await FUAFromVisitPDFService.getSignedCopy(visit);
+        const pdf = await PDFDocument.load(copy, { updateMetadata: false });
+        const clean = pdf.getKeywords()?.split(/\s+/).includes(visitLayoutKeyword);
+        return this.renderVisit(visit, clean ? 'clean' : 'original');
+    }
 
     async hashSignatureVerification(pdfBytes : any, secretKey : any) : Promise<Boolean>{
         
@@ -261,29 +206,29 @@ class FUAFromVisitService {
         }
     };
 
-    async generatePDFFromId(id : string){
-        let htmlContent = '';
-        try {
-            // Get html content
-            htmlContent = await this.getRender(id);
+    async getSignedPdf(id: string): Promise<Uint8Array> {
+        const visit = await this.getByIdOrUUID(id);
+        if (!visit) throw new Error('FUA visit not found');
+        if (!isLegacyOutput(visit.output)) return FUAFromVisitPDFService.getSignedCopy(visit);
 
-            let pdfBytes = await this.generatePdf(htmlContent);
+        // Older archives may be empty templates. Preserve the existing reprint path
+        // using the saved visit, without changing its original PDF.
+        const key = process.env.SECRET_KEY;
+        if (!key) throw new Error('Missing SECRET_KEY');
+        const bytes = await this.generatePdf(await this.renderVisit(visit, 'clean'));
+        return this.pdfMetadataHashSignature(bytes, key);
+    }
 
-            return pdfBytes;
-        
-        } catch (err: unknown){
-            console.error('Error in FUA From Visit Service - generatePDF: ', err);
-            (err as Error).message =  'Error in FUA From Visit Service - generatePDF: ' + (err as Error).message;
-            throw err;
-        }
-    };
-
-    async pdfMetadataHashSignature(pdfBytes : any, secretKey : any) : Promise<Uint8Array> {
+    async pdfMetadataHashSignature(pdfBytes: Uint8Array, secretKey: string, layoutKeyword?: string): Promise<Uint8Array> {
         // we open the doc to standardise 'empty' the metadata Keywords field
         try {
             let pdfDoc = await PDFDocument.load(pdfBytes, { 
             updateMetadata: false
             });
+            if (layoutKeyword) {
+                const keywords = pdfDoc.getKeywords();
+                pdfDoc.setKeywords(keywords ? [keywords, layoutKeyword] : [layoutKeyword]);
+            }
             const signaturePrefix = "SIH.SALUS - HASH: ";
             pdfDoc.setSubject(`${signaturePrefix}`);
             const pdfBytesNoSignature = await pdfDoc.save();

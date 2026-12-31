@@ -25,13 +25,10 @@ const FUAFromVisitController = {
                 createdBy: payload.createdBy
             });
             res.status(201).json(newFUAFromVisit);    
-        } catch (err: any) {
-            res.status(500).json({
-                error: 'Failed to create FUA From Visit. (Controller)', 
-                message: (err as (Error)).message,
-                details: (err as any).details ?? null, 
-            });
-        }       
+        } catch {
+            // ORM errors may contain the query and parameters. Keep them out of the response.
+            res.status(500).json({ error: 'Failed to create FUA From Visit.' });
+        }
     },
 
     async render (req: Request, res: Response) : Promise<void>{
@@ -88,12 +85,9 @@ const FUAFromVisitController = {
     async generateSignedPdf(req: Request, res: Response): Promise<void> {
         const id = req.params.id;
         
-        let pdfBytes = null;
-        
         try {
-            pdfBytes = await FUAFromVisitService.generatePDFFromId(id);
-            const pdfBytesSigned = await FUAFromVisitService.pdfMetadataHashSignature(pdfBytes, process.env.SECRET_KEY);
-                
+            const pdfBytesSigned = await FUAFromVisitService.getSignedPdf(id);
+
             res.setHeader("Content-Type", "application/pdf");
             res.setHeader("X-Content-Type-Options", "nosniff");
             res.setHeader("Content-Disposition", `inline; filename="${"FUA-"+id}.pdf"`);

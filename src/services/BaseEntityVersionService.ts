@@ -1,3 +1,4 @@
+import type { Transaction } from "sequelize";
 import {z} from "zod";
 import { parse } from 'jsonc-parser';
 require('dotenv').config();
@@ -47,7 +48,8 @@ class BaseEntityVersionService {
         data : any,                         // Generic entity that comes from BaseEntity, pending to change
         type : string,                  
         action: string,
-        newRelatedEntities? : Array<relatedEntity>
+        newRelatedEntities?: Array<relatedEntity>,
+        transaction?: Transaction
     ) {
         if(!isBaseEntity(data)){
             let auxError = new Error('Object received doesnt come form BaseEntity. ');
@@ -122,7 +124,7 @@ class BaseEntityVersionService {
 
         let newVersion = null;
         try {
-            newVersion = await BaseEntityVersionImplementation.createSequelize(newData);
+            newVersion = await BaseEntityVersionImplementation.createSequelize(newData, transaction);
         } catch (err: any){
             (err as Error).message = 'Error in BaseEntityVersion Service: ' + (err as Error).message;
             const long = inspect(err, { depth: 10, colors: false });
@@ -131,6 +133,7 @@ class BaseEntityVersionService {
         }
 
         return {
+            id: newVersion.id,
             uuid: newVersion.uuid
         };
     };

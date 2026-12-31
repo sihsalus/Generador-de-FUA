@@ -3,6 +3,7 @@ import { inspect } from "util";
 import { BaseEntityInterface } from '../../modelsTypeScript/BaseEntity';
 import BaseEntityModel from '../../modelsSequelize/BaseEntityModel';
 import { BaseEntityVersion_MiddleTableModel, BaseEntityVersionModel } from '../../modelsSequelize';
+import type { Transaction } from 'sequelize';
 import { transactionInst } from '../../middleware/globalTransaction';
 
 export type relatedEntity = {
@@ -32,12 +33,13 @@ relatedObjects: [
 
 class BaseEntityVersionImplementation {
     
-    async createSequelize(data : BaseEntityVersionInterface)
+    async createSequelize(data: BaseEntityVersionInterface, transaction?: Transaction)
     {
         // Check last version number
         let lastVersions : any;
         try {
             lastVersions = await BaseEntityVersionModel.findAndCountAll({
+                transaction,
                 where: {
                     uuidEntity: data.uuidEntity,
                     type: data.type,
@@ -59,12 +61,13 @@ class BaseEntityVersionImplementation {
                 let auxResult = null;
                 try{
                     auxResult = await BaseEntityVersionModel.findOne({
+                        transaction,
                         where: {
                             uuidEntity: auxRelEnt.uuid,
                             type: auxRelEnt.type
                         }
                     });
-                    if(auxResult !== undefined) relatedObjectsIds.push(auxResult.id);
+                    if (auxResult) relatedObjectsIds.push(auxResult.id);
                     else{
                         let auxError = new Error('BaseEntityVersion Sequelize Implementation: Couldnt create BaseEntityVersion in database using Sequelize: AuxRessult is undefined, one/some related object are missing in the table');
                         throw auxError;
@@ -82,7 +85,7 @@ class BaseEntityVersionImplementation {
         let newVersion = null;
         data.versionCounter = lastVersions;
         try {
-            newVersion = await BaseEntityVersionModel.create(data, {transaction: transactionInst.transaction});
+            newVersion = await BaseEntityVersionModel.create(data, {transaction: transaction ?? transactionInst.transaction});
         } catch (err: any){
             (err as Error).message =  'Error in BaseEntityVersion Sequelize Implementation: Couldnt create BaseEntityVersion in database using Sequelize: ' + (err as Error).message;
             const line = inspect(err, { depth: 100, colors: false });
@@ -98,7 +101,7 @@ class BaseEntityVersionImplementation {
                     mainEntity: newVersion.id,
                     relatedEntity: auxRelEnt,
                 }, 
-                {transaction: transactionInst.transaction}
+                {transaction: transaction ?? transactionInst.transaction}
             );
             }catch(err : any){
                 (err as Error).message =  'Error in BaseEntityVersion Sequelize Implementation: Couldnt create BaseEntityVersion in database using Sequelize: ' + (err as Error).message;

@@ -11,7 +11,7 @@ import * as utils from './utils/utils';
 import fs from 'fs';
 
 // PDF Generation
-import puppeteer, { Browser } from "puppeteer";
+import type { Browser } from "puppeteer";
 
 
 
@@ -157,11 +157,7 @@ app.get('/demo', async (req, res) => {
 let browserPromise: Promise<Browser> | null = null;
 async function getBrowser() {
   if (!browserPromise) {
-    browserPromise = puppeteer.launch({
-      headless: true, 
-      defaultViewport: null,
-      args: ["--no-sandbox", "--font-render-hinting=none"],
-    });
+    browserPromise = utils.getBrowser();
   }
   return browserPromise;
 }
