@@ -101,9 +101,11 @@ function tablerenderer_row( auxRow : any, index : number, colAmount : number, pr
         // cells keep their original contents. Visit data is always escaped.
         const mapped = mapping?.find((entry: any) => entry.column === i + 1);
         const cellText = mapped?.replaceText ? '' : cells?.[i]?.text ?? '';
+        // Two lines fit a 4.5 mm diagnosis row. Do not clip a long clinical label.
+        const wrap = mapped?.wrapText ? 'style="white-space: normal; overflow-wrap: anywhere; font-size: 1.85mm; line-height: 1;"' : '';
         let auxCellContent = `
             ${extraStyles}
-            <td id="${prefix}-row-${index}-cell-${i}" class="field-border text-container ${printMode ? 'format-related-print' : ''}" > 
+            <td id="${prefix}-row-${index}-cell-${i}" ${wrap} class="field-border text-container ${printMode ? 'format-related-print' : ''}" >
                 ${cellText} ${visitText(mapped?.valueToPut)}
             </td>
         `;
